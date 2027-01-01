@@ -50,6 +50,10 @@ It looks only at entries in the vault folder "Jobpilot" and never writes a passw
 
 You still do CAPTCHAs and email confirmations. It never makes or uses Google, Microsoft, LinkedIn or other general accounts.
 
+## With Claude
+
+Open this folder in Claude Code and it reads [CLAUDE.md](CLAUDE.md), which tells it to work hands off: check runs, fix what broke, and, if you connect your email and allow accounts in setup, open employers' confirmation links for you.
+
 ## Where it looks
 
 | Source | Countries | Finds jobs | Applies |
