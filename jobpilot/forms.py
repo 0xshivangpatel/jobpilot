@@ -22,7 +22,7 @@ SCAN = r"""
       if(!els.every(e=>n.contains(e))) continue;
       const c=n.cloneNode(true); c.querySelectorAll('select,option,textarea,script,style,button,[role=listbox],[role=option]').forEach(x=>x.remove());
       c.querySelectorAll('label').forEach(l=>{ if(opts.includes(clean(l.textContent))) l.remove(); });
-      const t=clean(c.textContent); if(t) return t.slice(0,400);
+      const t=clean(c.textContent); if(t&&!opts.includes(t)) return t.slice(0,400);
     } return '';
   };
   document.querySelectorAll('[data-jp]').forEach(e=>e.removeAttribute('data-jp'));
@@ -47,7 +47,7 @@ SCAN = r"""
   for(const e of root.querySelectorAll('button[aria-haspopup=listbox]')) if(shown(e)){ const t=clean(e.innerText), by=e.labels&&e.labels[0]||e.id&&document.querySelector(`label[for="${CSS.escape(e.id)}"]`), l=by&&clean(by.textContent)||near([e]).replace(t,'').trim()||own(e);
     add(e,{kind:'combo',button:true,label:l,required:/required/i.test(e.getAttribute('aria-label')||'')||req(e,l),filled:!!t&&!/^(select|choose|bitte)/i.test(t)}); }
   for(const els of groups.values()){
-    const t=els[0].type, single=t=='checkbox'&&els.length==1, l=single?(own(els[0])||near(els)):near(els);
+    const t=els[0].type, single=t=='checkbox'&&els.length==1, mine=own(els[0]), bare=/^((yes|ok),? ?)?(i )?(agree|accept|acknowledge|confirm|consent|understand|yes)\W*$/i.test(mine), l=single?(bare&&near(els)||mine||near(els)):near(els);  // a bare "I agree" says nothing: name what it agrees to
     const o=els.map(e=>clean(own(e)||e.value)), ids=els.map(e=>{e.setAttribute('data-jp',++n);return n;});
     out.push({id:ids[0],ids,kind:single?'check':t=='radio'?'radio':'checks',label:l,options:o,required:els.some(e=>req(e,l)),filled:els.some(e=>e.checked),name:els[0].name});
   }
@@ -73,7 +73,7 @@ def employer_question(label, p, company):
     """'Have you worked here / do you have family here?' Answered from the lists given in setup, when they were given."""
     from .store import company_key
     l = norm(label)
-    if re.search(r"(previously|ever|before|past).*(employed|worked|work)|(employed|worked).*(previously|before|past)|^(have|did) you (ever )?work(ed)?\b", l) and re.search(r"\bhere\b|\bby\b|\bwith us\b|\bat\b|\bfor\b", l): key = "past_employers"
+    if re.search(r"(previously|ever|before|past).*(employed|worked|work)|(employed|worked).*(previously|before|past)|^(have|did) you (ever )?work(ed)?\b|\b(current|former|past|previous)\b.{0,20}\bemployee (of|at)\b", l) and re.search(r"\bhere\b|\bby\b|\bwith us\b|\bat\b|\bfor\b|\bof\b", l): key = "past_employers"
     elif re.search(r"\b(relatives?|family)\b", l) and re.search(r"work|employ", l): key = "relatives"
     else: return None
     # Only when the question is about this company, not e.g. "worked for a government" or "a competitor".
@@ -104,12 +104,12 @@ def from_profile(label, p):
         (r"^(state|province|state province|state or province|state region|region)$", p.get("state")),
         (r"^(postal|zip|pin|post)( ?code)?$|^(zip|pin) postal code$|^postal zip code$", p.get("postal_code")),
         (r"notice period|kündigungsfrist", p.get("notice_period")),
-        (r"(current|present) (annual |yearly )?(salary|ctc|compensation)", p.get("current_salary")),
-        (r"(expected|desired) (annual |yearly )?(salary|ctc|compensation)|(salary|compensation) expectation|gehaltsvorstellung|gehaltswunsch", p.get("expected_salary")),
+        (r"(current|present) (annual |yearly |fixed |total |gross )*(salary|ctc|compensation)", p.get("current_salary")),
+        (r"(expected|desired) (annual |yearly |fixed |total |gross )*(salary|ctc|compensation)|(salary|compensation) expectation|gehaltsvorstellung|gehaltswunsch", p.get("expected_salary")),
         (r"^(total |how many )?(years of )(total )?(work |professional |relevant )?experience( do you have)?$|^total (work )?experience( in years)?$|^(please (select|enter) )?(your )?total years of (professional |work )?experience$", p.get("years_experience")),
         (r"sponsor", None if foreign else p.get("needs_sponsorship")),
         (r"(legally )?(authori[sz]ed|eligible|permitted|right) to work|work authori[sz]ation|arbeitserlaubnis", None if foreign else p.get("work_authorized")),
-        (r"willing to relocate|open to relocat|umzugsbereit", p.get("relocate")),
+        (r"(willing|ready|able|comfortable) to relocate|open to relocat|umzugsbereit", p.get("relocate")),
         (r"^(current|present|most recent)( or (last|previous))? (company|employer|organi[sz]ation)( name)?$", p.get("current_company")),
         (r"wie (hast du|haben sie) von uns|how did you (first )?(hear|find|learn|get to know|come to know)", p.get("heard_from")),
         (r"consent.*(background|reference)|(agree|willing).*background (check|verif)", p.get("background_check")),

@@ -66,6 +66,7 @@ def check(j, p):
     title, desc, loc = j["title"], j["description"] or "", (j["location"] or "").lower()
     want = p["level"].lower()
     if off_topic(title, p): return None, "different role"
+    if re.search(r"\bsecurity\b", title, re.I) and len(desc) > 400 and not re.search(CYBER, title + " " + desc, re.I): return None, "not computer security"
     for x in p.get("exclude") or []:  # a word in the title, or the theme of a posting that never mentions computer security
         if in_place(title.lower(), [x.lower()]) or len(re.findall(rf"\b{re.escape(x)}\b", desc, re.I)) > 1 and not re.search(CYBER, desc, re.I): return None, f"about {x}"
 
@@ -73,6 +74,8 @@ def check(j, p):
     if lv and lv != want and not (want == "junior" and lv == "intern" and "internship" in p["employment"]):
         return None, f"{lv} level"
     yrs = years_needed(desc)
+    named = re.search(r"(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d{1,2})?\s*(?:years?|yrs?)\b", title, re.I)
+    if named: yrs = max(yrs or 0, int(named[1]))
     if yrs is not None and yrs > MAX_YEARS.get(want, 2): return None, f"asks for {yrs} years"
     if want == "senior" and lv is None and (yrs or 0) < 4: return None, "not senior"
 

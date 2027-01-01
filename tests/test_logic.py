@@ -99,6 +99,18 @@ class Deep(unittest.TestCase):
         import tempfile, pathlib
         s = Store(pathlib.Path(tempfile.mkdtemp()) / "x.db"); self.addCleanup(s.db.close); s.passed_over(J(id="a:1"), "senior", "r1")
         self.assertTrue(s.knows("a:1", "r1")); self.assertFalse(s.knows("a:1", "r2")); self.assertFalse(s.knows("a:2", "r1")); self.assertNotEqual(match.rules(P), match.rules(dict(P, also_titles=["x"])))
+class Gaps(unittest.TestCase):
+    def test_years_in_title_and_guards(self):
+        q = dict(P, also_titles=["security"])
+        self.assertEqual(match.check(J("Cyber Security Specialist (6- 10 Years)"), q)[1], "asks for 6 years"); self.assertIsNotNone(match.check(J("Security Analyst (0-2 Years)"), q)[0])
+        self.assertEqual(match.check(J("Security Professional", "Guard the gate and check visitors. " * 20), q)[1], "not computer security")
+    def test_current_employee(self):
+        from jobpilot import forms
+        self.assertEqual(forms.employer_question("Are you a current employee of Acme Trials (if so, please apply through our internal site)?", dict(P, past_employers="Foo"), "Acme Trials"), "No")
+    def test_pay_and_moving(self):
+        from jobpilot import forms
+        q = dict(P, current_salary="0", expected_salary="9 LPA", relocate="yes")
+        self.assertEqual([forms.from_profile(x, q) for x in ("What's your current fixed CTC? Add bonus", "What's your expected fixed CTC?", "Ready to relocate to Bangalore in the next 2-3 months?")], ["0", "9 LPA", "yes"])
 class Wide(unittest.TestCase):
     def test_years_in_words(self): self.assertEqual(match.years_needed("Three plus years of experience in security"), 3); self.assertEqual(match.years_needed("one to two years of experience"), 1)
     def test_also_and_exclude(self):
