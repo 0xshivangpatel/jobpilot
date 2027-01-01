@@ -3,7 +3,7 @@ import re, time
 from . import config
 
 SENIOR = r"\b(senior|sr|staff|principal|lead|head|director|manager|vp|vice president|chief|architect|expert|leiter|leiterin|teamleiter|teamleitung|abteilungsleiter|distinguished|iii|iv|l[5-9]|(?:sde|engineer|developer) ?-?[3-9])\b"
-MID = r"\b(mid|mid-level|intermediate|medior|ii|l[234]|level ?[23]|tier ?[23]|sde ?-?2|engineer ?-?2|developer ?-?2|specialist)\b"
+MID = r"\b(mid|mid-level|intermediate|medior|ii|l[234]|level ?[23]|tier ?[23]|sde ?-?2|engineer ?-?2|developer ?-?2)\b"
 JUNIOR = r"\b(junior|jr|entry|entry-level|graduate|grad|fresher|trainee|berufseinsteiger|berufseinstieg|absolvent|absolventin|associate|apprentice|new grad|sde ?-?1|l1|level ?1|tier ?1|t1|i)\b"
 INTERN = r"\b(intern|internship|werkstudent|working student|praktikum|praktikant|praktikantin|werkstudentin|abschlussarbeit|ausbildung)\b"
 RANK = {"intern": 0, "junior": 1, "mid": 2, "senior": 3}
@@ -50,14 +50,21 @@ def years_needed(desc):
 
 def in_place(loc, names): return any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", loc) for n in names)
 
+CYBER = r"cyber|information security|infosec|network security|application security|cloud security|\bsiem\b|\bsoc\b|vulnerabilit|malware|firewall|penetration test"
+def rules(p):
+    """Changes when the wishes change, so jobs turned down before are looked at again."""
+    import hashlib, json
+    keys = ("country", "locations", "roles", "level", "workplace", "employment", "languages", "max_age_days", "also_titles", "exclude")
+    return hashlib.sha1((json.dumps([p.get(k) for k in keys], default=str) + "2").encode()).hexdigest()[:12]
+
 def check(j, p):
     """Returns (score, None) when it fits or (None, reason) when it does not. Unclear details are allowed through."""
     title, desc, loc = j["title"], j["description"] or "", (j["location"] or "").lower()
     want = p["level"].lower()
     role = max((len(words(r) & words(title)) / max(1, len(words(r))) for r in p["roles"]), default=0)
     if role < 0.99 and not in_place(title.lower(), [t.lower() for t in p.get("also_titles") or []]): return None, "different role"
-    for x in p.get("exclude") or []:  # a word in the title, or a theme of the whole posting
-        if in_place(title.lower(), [x.lower()]) or len(re.findall(rf"\b{re.escape(x)}\b", desc, re.I)) > 1: return None, f"about {x}"
+    for x in p.get("exclude") or []:  # a word in the title, or the theme of a posting that never mentions computer security
+        if in_place(title.lower(), [x.lower()]) or len(re.findall(rf"\b{re.escape(x)}\b", desc, re.I)) > 1 and not re.search(CYBER, desc, re.I): return None, f"about {x}"
 
     lv = title_level(title)
     if lv and lv != want and not (want == "junior" and lv == "intern" and "internship" in p["employment"]):

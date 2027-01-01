@@ -43,9 +43,10 @@ def find(p, store, ctx):
     jobs, errors = sources.boards(p["country"])
     last = state.get("last_search", 0)
     hours = min(720, max(6, round((time.time() - last) / 3600) + 1)) if last else 168
+    rules = match.rules(p); opened = set()
     for s in sites(p):
-        got, err = sources.browse(ctx, p, s, hours, known=lambda id: store.get(id) is not None, wrong_level=lambda t: match.wrong_level(t, p))
-        jobs += got
+        got, err = sources.browse(ctx, p, s, hours, known=lambda id: store.knows(id, rules), wrong_level=lambda t: match.wrong_level(t, p))
+        jobs += got; opened |= {j["id"] for j in got}
         if err: errors.append(err)
     new = 0
     for j in jobs:
@@ -53,6 +54,7 @@ def find(p, store, ctx):
         if score is not None and j.get("detail") and store.get(j["id"]) is None:
             try: score, why = match.check(sources.details(j), p)
             except (OSError, ValueError) as e: errors.append(f"{j['company']}: {e}"); continue
+        if score is None and j["id"] in opened: store.passed_over(j, why, rules)
         if score is not None: new += store.add(dict(j, score=score, status="queued", reason=""))
     config.save("state.yaml", {"last_search": time.time(), "turn": p["_turn"] + 1})
     for e in errors: print("  note:", e)

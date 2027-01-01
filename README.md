@@ -60,7 +60,7 @@ With Claude signed in (`claude auth login`), the summary, bullets, skill order a
 
 ## Casting a wider net
 
-`roles` are the titles it searches for. A list longer than 8 is spread over several runs. In `data/profile.yaml`, `also_titles` are words that make any title count (such as `cyber`), and `exclude` are themes to leave out (such as `cctv`).
+`roles` are the titles it searches for. A list longer than 8 is spread over several runs. In `data/profile.yaml`, `searches` are broad words (such as `cyber`) searched on every run, several pages deep, `also_titles` are words that make any title count (such as `cyber`), and `exclude` are themes to leave out (such as `cctv`).
 
 ## Schools on long forms
 

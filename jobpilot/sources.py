@@ -100,13 +100,13 @@ READ_LINKS = r"""els=>els.map(e=>{const k=(e.getAttribute('componentkey')||'').m
   if(k) return ['https://www.linkedin.com/jobs/view/'+k[1]+'/',(e.querySelector('button[aria-label^="Dismiss"]')?.getAttribute('aria-label')||'').replace(/^Dismiss | job$/g,'')];
   return [e.dataset.jk?location.origin+'/viewjob?jk='+e.dataset.jk:e.href,(e.innerText||'').slice(0,150)]})"""
 
-def search_url(site, p, role, hours):
+def search_url(site, p, role, hours, broad=False):
     where = p["locations"][0] if p["locations"] and p["locations"][0].lower() != "any" else p["country"]
     if site in OTHER:
         if where.lower() == "germany": where = "Deutschland"
         return OTHER[site]["search"].format(role=quote_plus(role), where=quote_plus(where), role_slug=re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-"))
     if site == "linkedin":
-        words = LEVEL.get(p["level"], "") + role + ("" if where == p["country"] else f" in {where}")
+        words = ("" if broad else LEVEL.get(p["level"], "")) + role + ("" if where == p["country"] else f" in {where}")
         geo = GEO.get(p["country"].lower()); place = f"&geoId={geo}" if geo else f"&location={quote_plus(p['country'])}"
         return f"https://www.linkedin.com/jobs/search-results/?keywords={quote_plus(words)}{place}&f_TPR=r{hours*3600}&sortBy=DD"
     if site == "indeed":
@@ -131,44 +131,65 @@ def signed_out(page):
     u = urlsplit(page.url)
     return bool(re.search(r"login|signin|authwall|checkpoint|uas/", u.path)) or (u.netloc.endswith("linkedin.com") and u.path in ("", "/"))
 
-def browse(ctx, p, site, hours=24, limit=15, known=lambda id: False, wrong_level=lambda title: False):
-    """Read a small number of fresh results at a normal pace. Stops if the site asks for a login or a check."""
-    page, out, seen, unread = ctx.new_page(), [], set(), 0
+def next_page(site, url, n):
+    """Address of results page n, counted from 0, or None where paging is not known."""
+    if n == 0: return url
+    if site == "linkedin": return f"{url}&start={25 * n}"
+    if site == "indeed": return f"{url}&start={10 * n}"
+    if site == "naukri": return url.replace("?", f"-{n + 1}?", 1)
+    return None
+
+def turns(p, per=8):
+    """This run's searches: the broad ones always, and a share of the job titles when there are many."""
+    titles = p["roles"]; n = len(titles); turn = int(p.get("_turn", 0)) * per
+    if n > per: titles = [titles[(turn + i) % n] for i in range(per)]
+    return [(w, True) for w in p.get("searches") or []] + [(t, False) for t in titles], 24 * -(-n // per) if n > per else 0
+
+def browse(ctx, p, site, hours=24, limit=None, known=lambda id: False, wrong_level=lambda title: False):
+    """List results at a normal pace, then open the new ones. Stops if the site asks for a login or a check."""
+    limit = limit or (40 if site == "linkedin" else 20)
+    page, out, found, seen, unread = ctx.new_page(), [], {}, set(), 0
     try:
-        # A long list of titles is spread over several runs, to keep each visit to a site short.
-        n, per = len(p["roles"]), 8; turn = int(p.get("_turn", 0)) * per
-        roles = p["roles"] if n <= per else [p["roles"][(turn + i) % n] for i in range(per)]
-        if n > per: hours = max(hours, 24 * -(-n // per))
-        share = max(2, -(-limit // max(1, len(roles))))  # every job title gets its turn
-        for role in roles:
-            took = 0
-            if len(out) >= limit: break
-            page.goto(search_url(site, p, role, hours), wait_until="domcontentloaded"); page.wait_for_timeout(4000)
-            if signed_out(page): return out, f"{site}: not signed in. Run: jobpilot login"
-            links = page.eval_on_selector_all(OTHER[site]["links"] if site in OTHER else LINKS[site], READ_LINKS)
-            if not links and re.search(r"verify you are human|security check|unusual activity|verification required|you have been blocked|access denied", page.inner_text("body"), re.I):
-                return out, f"{site}: blocked automated browsing, so it was skipped"
-            for href, label in links:
-                k = job_key(site, href)
-                if not k or k in seen or len(out) >= limit or took >= share: continue
-                seen.add(k)
-                if known(f"{site}:{k}") or wrong_level(label): continue
-                took += 1
-                url = f"https://www.linkedin.com/jobs/view/{k}/" if site == "linkedin" else href
-                page.goto(url, wait_until="domcontentloaded"); page.wait_for_timeout(2500)
-                if signed_out(page): return out, f"{site}: signed out part way"
-                if site == "linkedin":
-                    try: page.wait_for_function("() => /About the job\\n[\\s\\S]{200}/.test(document.body.innerText)", timeout=6000)
-                    except Exception: pass
-                j = read_posting(page, site, k, url)
-                unread += not j
-                if j:
-                    if not j["location"].strip(" -,"): j["location"] = p["country"]  # the search itself was limited to this country
-                    out.append(j)
+        searches, least = turns(p); hours = max(hours, least)
+        for words, broad in searches:
+            # Reading a results page costs one visit for about 25 titles, so broad searches go several pages deep.
+            for n in range(4 if broad else 1):
+                url = next_page(site, search_url(site, p, words, hours, broad), n)
+                if not url: break
+                page.goto(url, wait_until="domcontentloaded"); page.wait_for_timeout(4000)
+                if signed_out(page): return out, f"{site}: not signed in. Run: jobpilot login"
+                links = page.eval_on_selector_all(OTHER[site]["links"] if site in OTHER else LINKS[site], READ_LINKS)
+                if not links and re.search(r"verify you are human|security check|unusual activity|verification required|you have been blocked|access denied", page.inner_text("body"), re.I):
+                    return out, f"{site}: blocked automated browsing, so it was skipped"
+                fresh = 0
+                for href, label in links:
+                    k = job_key(site, href)
+                    if not k or k in seen: continue
+                    seen.add(k); fresh += 1
+                    if not known(f"{site}:{k}") and not wrong_level(label): found[k] = href
+                if not fresh: break
         if not seen: return out, f"{site}: no results could be read"
+        for k, href in list(found.items())[:limit]:
+            url = f"https://www.linkedin.com/jobs/view/{k}/" if site == "linkedin" else href
+            page.goto(url, wait_until="domcontentloaded"); page.wait_for_timeout(2500)
+            if signed_out(page): return out, f"{site}: signed out part way"
+            if site == "linkedin":
+                try: page.wait_for_function("() => /About the job\\n[\\s\\S]{200}/.test(document.body.innerText)", timeout=6000)
+                except Exception: pass
+            j = read_posting(page, site, k, url)
+            unread += not j
+            if j: j["location"] = at_home(j["location"], p["country"]); out.append(j)
+        print(f"  {site}: {len(seen)} listed, {len(found)} new, {min(len(found), limit)} opened")
         return out, f"{site}: {unread} job pages could not be read, possibly blocked" if unread else None
     except Exception as e: return out, f"{site}: {str(e).splitlines()[0]}"
     finally: page.close()
+
+def at_home(loc, country):
+    """The search was limited to this country, so a town that is not in our list still counts as being there."""
+    from .match import in_place
+    if not loc.strip(" -,"): return country
+    names = [n for c, v in config.PLATFORMS["countries"].items() for n in [c] + v["names"]]
+    return loc if in_place(loc.lower(), names) or re.search(r"remote|worldwide|anywhere|global", loc, re.I) else f"{loc}, {country}"
 
 def reread(ctx, j):
     """Fetch the description again when it was missed the first time."""

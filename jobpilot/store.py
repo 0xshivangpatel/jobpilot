@@ -21,7 +21,8 @@ class Store:
           location TEXT, url TEXT, apply_url TEXT, description TEXT, posted REAL, found REAL, score REAL,
           status TEXT, reason TEXT, applied_at REAL, resume TEXT, letter TEXT, answers TEXT);
         CREATE INDEX IF NOT EXISTS d ON jobs(dedupe);
-        CREATE TABLE IF NOT EXISTS questions(question TEXT PRIMARY KEY, options TEXT, job_id TEXT);""")
+        CREATE TABLE IF NOT EXISTS questions(question TEXT PRIMARY KEY, options TEXT, job_id TEXT);
+        CREATE TABLE IF NOT EXISTS passed(id TEXT PRIMARY KEY, title TEXT, why TEXT, rules TEXT);""")
 
     def add(self, j):
         """Returns True if this is a job we have not seen on any site."""
@@ -32,6 +33,12 @@ class Store:
         self.db.execute(f"INSERT INTO jobs({','.join(cols)}) VALUES({','.join('?'*len(cols))})", [row.get(c) for c in cols])
         self.db.commit()
         return True
+
+    def passed_over(self, j, why, rules):
+        self.db.execute("INSERT OR REPLACE INTO passed VALUES(?,?,?,?)", (j["id"], f"{j['company']}: {j['title']}", why, rules)); self.db.commit()
+    def knows(self, id, rules):
+        """Already stored, or already read and turned down under the same rules: no need to open it again."""
+        return self.get(id) is not None or self.db.execute("SELECT 1 FROM passed WHERE id=? AND rules=?", (id, rules)).fetchone() is not None
 
     def set(self, id, **kw):
         if isinstance(kw.get("answers"), (dict, list)): kw["answers"] = json.dumps(kw["answers"], ensure_ascii=False)

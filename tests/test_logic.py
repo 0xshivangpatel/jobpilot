@@ -1,4 +1,4 @@
-import json, time, unittest
+import json, re, time, unittest
 from tests.base import P
 from jobpilot import config, forms, match, sources, tailor
 from jobpilot.store import Store
@@ -67,6 +67,28 @@ class Address(unittest.TestCase):
         q = dict(P, address="1 Main St", state="Goa", postal_code="403001", past_employers="Foo")
         self.assertEqual([forms.from_profile(x, q) for x in ("Address Line 1", "State", "Postal Code", "Address Line 2")], ["1 Main St", "Goa", "403001", None])
         self.assertEqual(forms.employer_question("Have you worked at Acme as an Employee, Consultant or Contractor?", q, "Acme"), "No")
+class FakePage:
+    """A job site with 3 result pages of 25 and no fourth."""
+    def __init__(self): self.url = ""; self.went = []
+    def goto(self, url, **k): self.url = url; self.went.append(url)
+    def wait_for_timeout(self, n): pass
+    def wait_for_function(self, *a, **k): pass
+    def close(self): pass
+    def eval_on_selector_all(self, sel, js):
+        n = int((re.search(r"start=(\d+)", self.url) or [0, 0])[1]); return [] if n >= 75 else [(f"https://www.linkedin.com/jobs/view/{1000 + n + i}/", "Senior X" if i == 0 else "Cyber Analyst") for i in range(25)]
+    def inner_text(self, sel): return ""
+
+class Deep(unittest.TestCase):
+    def test_reads_pages_and_skips_known(self):
+        pg = FakePage(); ctx = type("C", (), {"new_page": lambda s: pg})(); old = sources.read_posting; self.addCleanup(lambda: setattr(sources, "read_posting", old))
+        sources.read_posting = lambda page, site, k, url: {"id": f"linkedin:{k}", "location": "Vadodara"}
+        got, err = sources.browse(ctx, dict(P, roles=["SOC Analyst"], searches=["cyber"], locations=["any"], country="India"), "linkedin", 24, known=lambda id: id == "linkedin:1001", wrong_level=lambda t: "Senior" in t)
+        self.assertIsNone(err); self.assertEqual(len(got), 40); self.assertNotIn("linkedin:1001", [j["id"] for j in got]); self.assertEqual(got[0]["location"], "Vadodara, India")
+        self.assertEqual(len([u for u in pg.went if "start=" in u]), 3); self.assertIn("keywords=cyber&", pg.went[0])
+    def test_turned_down_jobs_are_remembered(self):
+        import tempfile, pathlib
+        s = Store(pathlib.Path(tempfile.mkdtemp()) / "x.db"); self.addCleanup(s.db.close); s.passed_over(J(id="a:1"), "senior", "r1")
+        self.assertTrue(s.knows("a:1", "r1")); self.assertFalse(s.knows("a:1", "r2")); self.assertFalse(s.knows("a:2", "r1")); self.assertNotEqual(match.rules(P), match.rules(dict(P, also_titles=["x"])))
 class Wide(unittest.TestCase):
     def test_years_in_words(self): self.assertEqual(match.years_needed("Three plus years of experience in security"), 3); self.assertEqual(match.years_needed("one to two years of experience"), 1)
     def test_also_and_exclude(self):
