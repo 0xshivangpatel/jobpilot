@@ -36,11 +36,12 @@ class Phone(Apply):
     def test_send_only_after_tap(self):
         self.assertEqual(self.start("/easy")[0], "ready"); self.assertEqual(site.SENT, []); o = self.offers()[0]; self.assertIn("800000", o["text"])
         tap(o, 0, who=99); listen(self.store); self.assertEqual(site.SENT, [], "a stranger must not be able to approve")
-        tap(o, 0); listen(self.store); self.assertEqual(len(site.SENT), 1); self.assertEqual(self.store.get("linkedin:/easy")["status"], "applied"); self.assertIn("Sent:", OUT[-1]["text"])
+        tap(o, 0); listen(self.store); self.assertEqual(len(site.SENT), 1, OUT[-1]["text"]); self.assertEqual(self.store.get("linkedin:/easy")["status"], "applied"); self.assertIn("Sent:", OUT[-1]["text"])
         tap(o, 0); listen(self.store); self.assertEqual(len(site.SENT), 1, "a second tap must not send again")
     def test_changed_form_is_not_sent(self):
         self.start("/easy"); self.p["expected_salary"] = "900000"; config.save("profile.yaml", self.p); tap(self.offers()[0], 0); listen(self.store)
-        self.assertEqual(site.SENT, []); self.assertIn("changed", OUT[-1]["text"])
+        self.assertEqual(site.SENT, []); self.assertIn("changed", OUT[-1]["text"]); self.assertIn("900000", OUT[-1]["text"]); self.assertEqual(len(self.offers()), 2)
+        tap(self.offers()[1], 0); listen(self.store); self.assertEqual(len(site.SENT), 1)
 class PhoneMore(Phone):
     test_send_only_after_tap = test_changed_form_is_not_sent = None
     def test_tap_during_a_run_is_answered_and_kept(self):

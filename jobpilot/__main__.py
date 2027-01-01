@@ -239,7 +239,12 @@ def deliver(p, store, j, approved, ctx=None):
         page, ok = attempt(ctx.new_page(), j, p, store, docs, agreed)
         if not ok: page.close(); return not_sent(store, j)
         if phone.shown(json.loads(store.get(job_id)["answers"])) != approved:
-            page.close(); store.set(job_id, status="queued", reason=""); return "Not sent: the form changed since you approved it. I will ask again."
+            page.close(); now = json.loads(store.get(job_id)["answers"]); new = phone.shown(now)
+            what = "; ".join(f"{k[:90]}: {str(v)[:60]}" for k, v in new.items() if approved.get(k) != v)[:600]
+            store.set(job_id, status="ready", reason="waiting for your approval on the phone")
+            try: phone.offer(store, j, now, "", dashboard.ago(j["posted"]))  # asked again at once, with what the form says now
+            except phone.Offline: store.set(job_id, status="queued", reason="")
+            return f"Not sent yet: the form at {j['company']} changed since you approved it" + (f" ({what})" if what else "") + ". Please look at the new message and tap again."
         st, why = apply.submit(page, j, store)
         store.set(job_id, status=st, reason=why or "approved on your phone", **({} if st in ("applied", "unconfirmed") else {"applied_at": None})); page.close()
         if st == "needs_you": return not_sent(store, j)
