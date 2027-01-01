@@ -67,6 +67,11 @@ class Address(unittest.TestCase):
         q = dict(P, address="1 Main St", state="Goa", postal_code="403001", past_employers="Foo")
         self.assertEqual([forms.from_profile(x, q) for x in ("Address Line 1", "State", "Postal Code", "Address Line 2")], ["1 Main St", "Goa", "403001", None])
         self.assertEqual(forms.employer_question("Have you worked at Acme as an Employee, Consultant or Contractor?", q, "Acme"), "No")
+class Short(unittest.TestCase):
+    def test_same_thing_written_short(self):
+        r = "Bachelor of Technology in Computer Science. CVSS scoring."
+        self.assertTrue(tailor.supported("I hold a B.Tech in Computer Science and wrote CVSS-scored reports.", r)); self.assertFalse(tailor.supported("I hold a B.Tech.", "Diploma in Design"))
+        self.assertFalse(tailor.supported("I hold an M.Tech.", r)); self.assertFalse(tailor.supported("I wrote CVSS/CWE reports.", r))
 class FakePage:
     """A job site with 3 result pages of 25 and no fourth."""
     def __init__(self): self.url = ""; self.went = []

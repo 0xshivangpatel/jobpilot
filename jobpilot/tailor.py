@@ -66,12 +66,17 @@ def ready():
 def strings(d): return [d] if isinstance(d, str) else [s for x in (d.values() if isinstance(d, dict) else d if isinstance(d, list) else []) for s in strings(x)]
 def words(s): return set(re.findall(r"[a-z0-9][a-z0-9+#]*", s.lower()))
 
+# The same degree, written short. Only counts when the long form is in the source.
+SHORT = {"bachelor of technology": "b tech btech", "bachelor of engineering": "b e be", "bachelor of science": "b s sc bsc bs", "bachelor of arts": "b a ba",
+         "master of technology": "m tech mtech", "master of science": "m s sc msc ms", "master of business administration": "mba"}
+
 def supported(text, *sources):
     """First check: no number, name, tool or acronym that the sources do not contain."""
     if not isinstance(text, str) or not text.strip() or invented_numbers(text, *sources): return False
-    known = words(" ".join(sources)); text = re.sub(r"(^|[.!?:]\s+|\n\s*)([A-Z][a-z]+)\b", lambda m: m[1] + m[2].lower(), text)
+    source = " ".join(sources); known = words(source) | {w for long, short in SHORT.items() if long in source.lower() for w in short.split()}; text = re.sub(r"(^|[.!?:]\s+|\n\s*)([A-Z][a-z]+)\b", lambda m: m[1] + m[2].lower(), text)
     named = [t for t in re.findall(r"[A-Za-z0-9][\w+#./-]*", text) if re.search(r"[A-Z0-9]", t) and t != "I"]
-    return all(words(t) <= known for t in named)
+    # In "CVSS-scored" only the CVSS part is a name; the plain word is left to the second check.
+    return all(words(x) <= known for t in named for x in re.split(r"[-/]", t) if re.search(r"[A-Z0-9]", x))
 
 def unsupported(pairs, raw):
     """Second check: a fresh look at every changed line. Returns the positions that claim more than the resume does."""
@@ -106,7 +111,7 @@ def tailor(j, p):
     if not base: return None, letter_from_sample(j, p), "original resume used"
     prompt = (f"<resume>{raw}</resume>\n<letter>{read('letter.txt')}</letter>\n{job_text(j)}\n"
               "Tailor the resume to this job: put first what the job asks for, and where the resume truthfully covers a requirement, say it in the job's own words. "
-              "Never mention a requirement the resume does not cover. Keep every bullet's facts and numbers. About the same length as the original.\n"
+              "Never mention a requirement the resume does not cover. Keep every bullet's facts and numbers. Write names, degrees and tools the way the resume does. About the same length as the original.\n"
               'Return {"summary":"rewritten summary","skills":[positions of skills, most relevant first],"bullets":[[for each experience, {"i":bullet position,"text":"reworded bullet"}, most relevant first]],'
               '"project_bullets":[[the same for each project]],"projects":[project positions],"letter":"cover letter for this job, in the voice and length of the sample (or under 250 words), no placeholders"}. Positions start at 0.')
     try:
