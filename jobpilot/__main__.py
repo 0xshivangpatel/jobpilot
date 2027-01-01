@@ -169,7 +169,8 @@ def offer_by_phone(p, store, ctx, pdf, jobs, most=5):
         docs = documents(j, p, store, pdf, ctx); page, ok = attempt(ctx.new_page(), j, p, store, docs); page.close()
         if ok:
             store.set(j["id"], status="ready", reason="waiting for your approval on the phone")
-            phone.offer(store, j, json.loads(store.get(j["id"])["answers"]), docs["text"], dashboard.ago(j["posted"])); want -= 1
+            try: phone.offer(store, j, json.loads(store.get(j["id"])["answers"]), docs["text"], dashboard.ago(j["posted"])); want -= 1
+            except phone.Offline: store.set(j["id"], status="queued", reason="")  # offered again on the next run; the rest go on
         else:
             if j["site"] in left: left[j["site"]] += 1
             if (store.get(j["id"])["reason"] or "").startswith("sign in to"): closed.add(j["site"])  # the same for every job there

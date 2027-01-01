@@ -5,6 +5,7 @@ from .store import norm
 
 API = os.environ.get("JOBPILOT_TELEGRAM", "https://api.telegram.org")
 class Offline(Exception): pass
+PAUSES = (3, 10, 30)
 
 def settings(): return config.load("phone.yaml", {})
 def ready(): return bool(settings().get("chat"))
@@ -20,7 +21,11 @@ def say(text, buttons=None, reply=False):
     body = dict(chat_id=settings()["chat"], text=text[:4000], link_preview_options={"is_disabled": True})
     if buttons: body["reply_markup"] = {"inline_keyboard": buttons}
     elif reply: body["reply_markup"] = {"force_reply": True}
-    return call("sendMessage", **body)["message_id"]
+    for pause in (*PAUSES, None):  # ride out a short loss of connection
+        try: return call("sendMessage", **body)["message_id"]
+        except Offline:
+            if pause is None: raise
+            time.sleep(pause)
 
 def pair(ask=getpass.getpass, tries=60, pause=5):
     print("1. In Telegram, open @BotFather and send /newbot. It gives you a token.\n2. Paste the token here. It stays in the data folder on this computer and is not shown.")

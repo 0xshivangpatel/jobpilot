@@ -17,6 +17,7 @@ class T(BaseHTTPRequestHandler):
         if m == "getUpdates" and BUSY: BUSY.pop(); self.send_response(409); self.send_header("Content-Length", "0"); self.end_headers(); return
         d = json.dumps({"ok": True, "result": r}).encode(); self.send_response(200); self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d)
 S = ThreadingHTTPServer(("127.0.0.1", 0), T); threading.Thread(target=S.serve_forever, daemon=True).start()
+phone.PAUSES = (0,)
 phone.API = f"http://127.0.0.1:{S.server_port}"
 N = [0]
 def came(**k): N[0] += 1; IN.append(dict(update_id=N[0], **k))
@@ -56,6 +57,8 @@ class PhoneMore(Phone):
         self.assertEqual((len(tries), self.store.get("linkedin:/easy")["status"]), (3, "queued")); self.assertIn("offer it again", OUT[-1]["text"])
 class PhoneLost(Phone):
     test_send_only_after_tap = test_changed_form_is_not_sent = None
+    def test_offer_that_cannot_be_delivered_is_kept(self):
+        DOWN.add("sendMessage"); self.assertEqual(self.start("/easy")[0], "queued"); self.assertEqual(phone.waiting(self.store, "job"), [])
     def test_lost_connection_does_not_lose_the_tap(self):
         self.start("/easy"); tap(self.offers()[0], 0); DOWN.update(("sendMessage", "answerCallbackQuery", "editMessageReplyMarkup")); listen(self.store); self.assertEqual(len(site.SENT), 1)
 class PhoneRest(Phone):
