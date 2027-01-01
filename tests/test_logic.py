@@ -67,6 +67,11 @@ class Address(unittest.TestCase):
         q = dict(P, address="1 Main St", state="Goa", postal_code="403001", past_employers="Foo")
         self.assertEqual([forms.from_profile(x, q) for x in ("Address Line 1", "State", "Postal Code", "Address Line 2")], ["1 Main St", "Goa", "403001", None])
         self.assertEqual(forms.employer_question("Have you worked at Acme as an Employee, Consultant or Contractor?", q, "Acme"), "No")
+class Layout(unittest.TestCase):
+    def test_skill_groups_and_place(self):
+        h = tailor.resume_html(dict(name="A", skills=["Tools: Nmap", "Code: Python"])); self.assertIn("<b>Tools:</b> Nmap</div>", h)
+        self.assertIn("Nmap, Python", tailor.resume_html(dict(name="A", skills=["Nmap", "Python"])))
+        self.assertEqual(tailor.where(dict(city="Pune", country="India", relocate="yes")), "Pune, India – Open to relocate"); self.assertEqual(tailor.where(dict(city="", country="India")), "")
 class Short(unittest.TestCase):
     def test_same_thing_written_short(self):
         r = "Bachelor of Technology in Computer Science. CVSS scoring."

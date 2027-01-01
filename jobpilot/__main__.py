@@ -45,7 +45,7 @@ def find(p, store, ctx):
     hours = min(720, max(6, round((time.time() - last) / 3600) + 1)) if last else 168
     rules = match.rules(p); opened = set()
     for s in sites(p):
-        got, err = sources.browse(ctx, p, s, hours, known=lambda id: store.knows(id, rules), wrong_level=lambda t: match.wrong_level(t, p))
+        got, err = sources.browse(ctx, p, s, hours, known=lambda id: store.knows(id, rules), wrong_level=lambda t: bool(t.strip()) and (match.wrong_level(t, p) or match.off_topic(t, p)))
         jobs += got; opened |= {j["id"] for j in got}
         if err: errors.append(err)
     new = 0

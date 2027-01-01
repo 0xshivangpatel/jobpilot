@@ -57,12 +57,15 @@ def rules(p):
     keys = ("country", "locations", "roles", "level", "workplace", "employment", "languages", "max_age_days", "also_titles", "exclude")
     return hashlib.sha1((json.dumps([p.get(k) for k in keys], default=str) + "2").encode()).hexdigest()[:12]
 
+def off_topic(title, p):
+    role = max((len(words(r) & words(title)) / max(1, len(words(r))) for r in p["roles"]), default=0)
+    return role < 0.99 and not in_place(title.lower(), [t.lower() for t in p.get("also_titles") or []])
+
 def check(j, p):
     """Returns (score, None) when it fits or (None, reason) when it does not. Unclear details are allowed through."""
     title, desc, loc = j["title"], j["description"] or "", (j["location"] or "").lower()
     want = p["level"].lower()
-    role = max((len(words(r) & words(title)) / max(1, len(words(r))) for r in p["roles"]), default=0)
-    if role < 0.99 and not in_place(title.lower(), [t.lower() for t in p.get("also_titles") or []]): return None, "different role"
+    if off_topic(title, p): return None, "different role"
     for x in p.get("exclude") or []:  # a word in the title, or the theme of a posting that never mentions computer security
         if in_place(title.lower(), [x.lower()]) or len(re.findall(rf"\b{re.escape(x)}\b", desc, re.I)) > 1 and not re.search(CYBER, desc, re.I): return None, f"about {x}"
 
