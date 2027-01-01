@@ -53,7 +53,8 @@ SCAN = r"""
   for(const els of groups.values()){
     const t=els[0].type, single=t=='checkbox'&&els.length==1, mine=own(els[0]), bare=/^((yes|ok|i|agree|accept|acknowledge|confirm|consent|understand|and|to|this|the|above)\b\W*)+$/i.test(mine), l=single?(bare&&near(els)||mine||near(els)):near(els);  // a bare "I agree" says nothing: name what it agrees to
     // LinkedIn puts the question on every choice and the words of the choice beside it.
-    const parts=els.map(e=>e.closest('[role=radio]')), asks=parts.map(x=>clean(x?.getAttribute('aria-label'))), told=els.length>1&&asks[0]&&asks.every(x=>x==asks[0]);
+    const alone=e=>{ let x=e; while(x.parentElement&&x.parentElement!==root&&x.parentElement.querySelectorAll('input[type='+t+']').length==1) x=x.parentElement; return x; };  // the piece of page that belongs to one choice
+    const parts=els.map(e=>e.closest('[role=radio]')||(t=='radio'&&els.length>1?alone(e):null)), asks=els.map((e,i)=>clean(e.closest('[role=radio]')?.getAttribute('aria-label')||e.getAttribute('aria-label'))), told=els.length>1&&asks[0]&&asks.every(x=>x==asks[0]);
     const starred=told&&!/\(optional\)/i.test(asks[0]);  // the star sits outside the group; asking is safer than skipping
     // The same question when the choices do not carry it: the words around the group, without the choices.
     const group=els[0].closest('[role=radiogroup]'), around=()=>{ const all=parts.map(x=>clean(x.textContent)); let n=group.parentElement; for(let i=0;n&&n!==root.parentElement&&i<4;i++,n=n.parentElement){ let t=clean(n.innerText).replace(clean(group.innerText),' ').replace(/this field is required/ig,' '); t=clean(t); if(t&&!all.includes(t)) return t.slice(0,300); } return ''; };
@@ -273,7 +274,10 @@ def fill(page, root, j, p, saved, docs, store, ignore=()):
             elif f["required"] and not f["filled"]: miss(f)
             continue
         if f["kind"] == "combo":
-            if f["filled"]: continue
+            if f["filled"]:  # kept in the site's draft: still shown, so nothing is approved unseen
+                there = " ".join((el.inner_text() if f.get("button") else el.input_value() if el.evaluate("e => 'value' in e") else "").split())
+                if f["required"] and there: used[label] = [there[:120], "site"]
+                continue
             scope, opts = combo_options(page, el)
             f["options"] = opts if opts and not (len(opts) == 1 and re.search("no options|loading|type", opts[0], re.I)) else None
             a, src = resolve(f, j, p, saved, docs["text"])
@@ -355,6 +359,13 @@ def tick(page, id, button=False):
         what = drawn.first.evaluate("e => [e.getAttribute('aria-label') || '', e.textContent.trim()]"); drawn.first.click(); page.wait_for_timeout(400)
         if page.evaluate("w => [...document.querySelectorAll('[role=radio],[role=checkbox]')].some(e => (e.getAttribute('aria-label') || '') == w[0] && e.textContent.trim() == w[1] && (e.getAttribute('aria-checked') == 'true' || e.querySelector('input')?.checked))", what): return
         if not el.count(): raise ValueError(f"could not choose {what[1]} for {what[0][:60]}")  # redrawn without the choice
+    if el.evaluate("e => e.type == 'radio' && !!e.getAttribute('aria-label') && !(e.labels && e.labels[0] && e.labels[0].textContent.trim())"):  # LinkedIn's other version: the words beside the circle take the click
+        name = el.get_attribute("aria-label"); word = el.evaluate("e => { let x = e; while (x.parentElement && x.parentElement.querySelectorAll('input[type=radio]').length == 1) x = x.parentElement; return x.textContent.trim(); }")
+        at = "w => [...document.querySelectorAll('input[type=radio]')].find(e => { let x = e; while (x.parentElement && x.parentElement.querySelectorAll('input[type=radio]').length == 1) x = x.parentElement; return e.getAttribute('aria-label') == w[0] && x.textContent.trim() == w[1]; })"
+        for how in ("(e) => e.labels && e.labels[0] && e.labels[0].click()", "(e) => e.click()"):
+            page.evaluate(f"w => {{ const e = ({at})(w); if (e) ({how})(e); }}", [name, word]); page.wait_for_timeout(400)
+            if page.evaluate(f"w => !!({at})(w)?.checked", [name, word]): return
+        raise ValueError(f"could not choose {word} for {name[:60]}")
     try: el.check(timeout=2000)
     except Exception:  # styled controls hide the input behind its label
         el.evaluate("e=>(e.labels&&e.labels[0]||e).click()")

@@ -1,7 +1,7 @@
 """jobpilot setup | login | find | run | send | answer | status | live | practice | phone | vault | schedule | unschedule"""
-import json, os, re, socket, subprocess, sys, time, traceback, webbrowser
+import json, os, re, socket, subprocess, sys, threading, time, traceback, webbrowser
 from urllib.parse import urlsplit
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from playwright.sync_api import sync_playwright, Error as BrowserError
 from . import apply, config, dashboard, match, phone, sources, tailor, vault
 from .store import Store, norm
@@ -39,14 +39,14 @@ def login(p):
             pg = ctx.new_page(); pg.goto(HOME.get(s) or config.PLATFORMS["countries"][p["country"].lower()]["indeed"], wait_until="domcontentloaded")
         input("Sign in to each tab yourself. Your passwords are not read or stored by this program.\nPress Enter here when you are done... ")
 
-def find(p, store, ctx):
+def find(p, store, ctx, between=lambda: None):
     state = config.load("state.yaml", {}); p = dict(p, _turn=state.get("turn", 0))
     jobs, errors = sources.boards(p["country"])
     last = state.get("last_search", 0)
     hours = min(720, max(6, round((time.time() - last) / 3600) + 1)) if last else 168
     rules = match.rules(p); opened = set()
     for s in sites(p):
-        got, err = sources.browse(ctx, p, s, hours, known=lambda id: store.knows(id, rules), wrong_level=lambda t: bool(t.strip()) and (match.wrong_level(t, p) or match.off_topic(t, p)))
+        got, err = sources.browse(ctx, p, s, hours, known=lambda id: store.knows(id, rules), wrong_level=lambda t: bool(t.strip()) and (match.wrong_level(t, p) or match.off_topic(t, p)), between=between)
         jobs += got; opened |= {j["id"] for j in got}
         if err: errors.append(err)
     new = 0
@@ -123,11 +123,15 @@ def run(p, store, away=False):
     for r in store.by_status("needs_you"):  # jobs that were only waiting for answers
         if r["reason"].startswith("questions") and not open_questions & set(json.loads(r["answers"]).get("_missing", [])): store.set(r["id"], status="queued", reason="")
     with browser(visible=False) as ctx:
-        find(p, store, ctx); pdf_browser, pdf = printer(ctx)
+        between = (lambda: send_waiting(store, ctx)) if away and phone.ready() else lambda: None  # taps made during a run are not kept waiting for its end
+        by_phone = away and phone.ready()  # until sending by itself is switched on, every job is offered on the phone instead of only practised
+        by_itself = lambda j: config.mode(p, j["site"]) == "auto" and (p["live"] or not by_phone)
+        find(p, store, ctx, between); pdf_browser, pdf = printer(ctx)
         try:
             for j in queue(p, store):
+                between()
                 if store.sent_today() >= int(p["daily_limit"]): print("Daily limit reached; the rest stay in the queue."); break
-                if config.mode(p, j["site"]) != "auto": continue
+                if not by_itself(j): continue
                 print(f"  {j['company']}: {j['title']}")
                 docs = documents(j, p, store, pdf, ctx)
                 if docs is None: continue
@@ -137,7 +141,7 @@ def run(p, store, away=False):
                     st, why = apply.submit(page, j, store); store.set(j["id"], status=st, reason=why, **({} if st in ("applied", "unconfirmed") else {"applied_at": None}))
                 print("    ", store.get(j["id"])["status"], store.get(j["id"])["reason"]); page.close(); dashboard.build(store)
                 time.sleep(float(os.environ.get("JOBPILOT_PAUSE", 20)))
-            waiting = [j for j in queue(p, store) if config.mode(p, j["site"]) == "one_click"]
+            waiting = [j for j in queue(p, store) if not by_itself(j)]
             if away and phone.ready(): offer_by_phone(p, store, ctx, pdf, waiting)
             else:
                 for j in waiting[:int(p["daily_limit"])]: documents(j, p, store, pdf)  # so that sending later is instant
@@ -156,6 +160,7 @@ def offer_by_phone(p, store, ctx, pdf, jobs, most=5):
     want = max(0, min(most, 10 - len(store.by_status("ready"))))
     for j in jobs[:want * 3]:  # some will turn out to need an answer first, so look further down the list
         if want <= 0: break
+        send_waiting(store, ctx)
         if left.get(j["site"], 99) <= 0: continue
         left[j["site"]] = left.get(j["site"], 99) - 1
         docs = documents(j, p, store, pdf, ctx); page, ok = attempt(ctx.new_page(), j, p, store, docs); page.close()
@@ -173,27 +178,46 @@ def tell(store, text):
     if hand: text += "\n\nThese need to be finished by hand:\n" + "\n".join(f"{r['title']}, {r['company']}: {r['reason']}\n{r['url']}" for r in hand[:8])
     if hand or ask and store.questions() or tailor._down: phone.say(text)
 
+def send_waiting(store, ctx=None):
+    """Send what was approved on the phone, in the browser that is already open if there is one."""
+    if phone.approved(store): phone.send_all(store, lambda job_id, approved: deliver(config.profile(), store, dict(store.get(job_id)), approved, ctx))
+
+def listener(note):
+    """Runs beside everything else, so a tap is answered at once whatever the browser is doing."""
+    last = ""
+    while True:
+        try:
+            if not phone.ready(): time.sleep(20); continue
+            store = Store()
+            try: phone.listen(store)
+            finally: store.db.close()
+            last = ""
+        except Exception as e:
+            text = str(e) if isinstance(e, phone.Offline) else traceback.format_exc()
+            if text != last: note("phone: " + text); last = text
+            time.sleep(5)
+
 def send_approved(job_id, approved):
     """One approved application: fill it in again and send only if it still says exactly what was approved."""
     p, store = config.profile(), Store()
     try: return deliver(p, store, dict(store.get(job_id)), approved)
     finally: store.db.close()
 
-def deliver(p, store, j, approved):
+def deliver(p, store, j, approved, ctx=None):
     job_id = j["id"]
     if j["status"] != "ready": return "That one was already handled."
     if store.sent_today() >= int(p["daily_limit"]) or j["site"] == "linkedin" and store.sent_today("linkedin") >= int(p["linkedin_daily_limit"]):
         store.set(job_id, status="queued", reason=""); return "Today's limit is reached. I will offer it again tomorrow."
-    with browser(visible=False) as ctx:
+    with (nullcontext(ctx) if ctx else browser(visible=False)) as ctx:
         docs = dict(resume=j["resume"], letter=j["letter"], text=json.loads(j["answers"]).get("_letter", ""))
         # Use the very words that were approved: a second draft would differ.
         agreed = {norm(k): v[0] for k, v in json.loads(j["answers"]).items() if isinstance(v, list) and len(v) == 2 and re.match(r"drafted|counted|written", str(v[1]))}
         page, ok = attempt(ctx.new_page(), j, p, store, docs, agreed)
-        if not ok: return f"Not sent: {store.get(job_id)['reason']}\n{j['url']}"
+        if not ok: page.close(); return f"Not sent: {store.get(job_id)['reason']}\n{j['url']}"
         if phone.shown(json.loads(store.get(job_id)["answers"])) != approved:
-            store.set(job_id, status="queued", reason=""); return "Not sent: the form changed since you approved it. I will ask again."
+            page.close(); store.set(job_id, status="queued", reason=""); return "Not sent: the form changed since you approved it. I will ask again."
         st, why = apply.submit(page, j, store)
-        store.set(job_id, status=st, reason=why or "approved on your phone", **({} if st in ("applied", "unconfirmed") else {"applied_at": None}))
+        store.set(job_id, status=st, reason=why or "approved on your phone", **({} if st in ("applied", "unconfirmed") else {"applied_at": None})); page.close()
     tidy(store); dashboard.build(store)
     return {"applied": f"Sent: {j['title']} at {j['company']}.", "unconfirmed": f"I pressed send for {j['company']}, but the site showed no confirmation. Please check: {j['url']}"}.get(st, f"Not sent: {why}\n{j['url']}")
 
@@ -211,7 +235,7 @@ def recover(store):
     """Tidy up after a sleep, sign-out or crash. Returns True if something should be offered again."""
     again = False
     for r in store.by_status("ready"):  # approved, but stopped before the send button was pressed
-        if (r["reason"] or "").startswith("waiting for your approval") and not any(x["ref"] == r["id"] for x in phone.waiting(store, "job")):
+        if (r["reason"] or "").startswith("waiting for your approval") and not any(x["ref"] == r["id"] for x in phone.waiting(store, "job") + phone.approved(store)):
             store.set(r["id"], status="queued", reason=""); again = True
     for r in store.by_status("submitting"):  # the button may have been pressed: never send again by itself
         if time.time() - (r["applied_at"] or 0) < 300: continue
@@ -259,15 +283,16 @@ def away(hours, once=False):
     store.db.close()
     code = lambda: max(f.stat().st_mtime for f in (config.ROOT / "jobpilot").glob("*.py"))
     started = code()
+    if not once: threading.Thread(target=listener, args=(note,), daemon=True).start()
     while True:
         try:
             if code() != started: return note("updated: starting again with the new version")  # the schedule restarts it
             due_run(hours, note)
             if phone.ready():
                 store = Store()
-                try: phone.listen(store, send_approved, wait=0 if once else 25)
+                try: phone.listen(store, send_approved, wait=0) if once else send_waiting(store)
                 finally: store.db.close()
-            elif not once: time.sleep(30)
+            if not once: time.sleep(3)
         except phone.Offline as e: note(str(e)); once or time.sleep(60)
         except (Exception, SystemExit): note(traceback.format_exc()); once or time.sleep(60)
         if once: return

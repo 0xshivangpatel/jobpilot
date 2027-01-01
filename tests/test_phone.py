@@ -3,11 +3,14 @@ import json, os, threading, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tests.test_apply import Apply, job, site
 from jobpilot import __main__ as app, config, phone
-OUT, IN, BUSY = [], [], []
+OUT, IN, BUSY, EDITS, SAID, DOWN = [], [], [], [], [], set()
 class T(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); m = self.path.split("/")[-1]; r = True
+        if m == "editMessageReplyMarkup": EDITS.append(b["reply_markup"]["inline_keyboard"][0][0]["text"])
+        if m == "answerCallbackQuery": SAID.append(b["text"])
+        if m in DOWN: self.send_response(502); self.send_header("Content-Length", "0"); self.end_headers(); return
         if m == "getMe": r = {"username": "practice_bot"}
         if m == "sendMessage": OUT.append(b); r = {"message_id": len(OUT)}
         if m == "getUpdates": r = [u for u in IN if u["update_id"] >= b["offset"]]
@@ -21,7 +24,7 @@ def tap(msg, i, who=7): came(callback_query=dict(id="1", data=msg["reply_markup"
 def listen(s): phone.listen(s, app.send_approved, wait=0)
 class Phone(Apply):
     def setUp(self):
-        OUT.clear(); IN.clear(); N[0] = 0
+        OUT.clear(); IN.clear(); EDITS.clear(); SAID.clear(); DOWN.clear(); N[0] = 0
         for f in config.DATA.glob("answers.yaml"): f.unlink()
         config.save("phone.yaml", dict(token="t", chat=7, offset=0)); real = app.run
         app.run = lambda p, s: real(p, s, away=True); self.addCleanup(setattr, app, "run", real)
@@ -39,6 +42,17 @@ class Phone(Apply):
         self.assertEqual(site.SENT, []); self.assertIn("changed", OUT[-1]["text"])
 class PhoneMore(Phone):
     test_send_only_after_tap = test_changed_form_is_not_sent = None
+    def test_tap_during_a_run_is_answered_and_kept(self):
+        self.start("/easy"); o = self.offers()[0]; tap(o, 0); phone.listen(self.store, wait=0)  # the listener, while the browser is busy
+        self.assertEqual((site.SENT, len(phone.approved(self.store)), EDITS[-1]), ([], 1, "Approved, sending soon")); self.assertIn("Got it", SAID[-1]); app.recover(self.store)
+        tap(o, 0); phone.listen(self.store, wait=0); self.assertIn("waiting its turn", SAID[-1]); self.assertEqual(self.store.get("linkedin:/easy")["status"], "ready")
+        app.send_waiting(self.store); app.send_waiting(self.store); self.assertEqual((len(site.SENT), EDITS[-1]), (1, "Sent")); tap(o, 0); phone.listen(self.store, wait=0); self.assertEqual(SAID[-1], "Already sent.")
+    def test_lost_connection_does_not_lose_the_tap(self):
+        self.start("/easy"); tap(self.offers()[0], 0); DOWN.update(("sendMessage", "answerCallbackQuery", "editMessageReplyMarkup")); listen(self.store); self.assertEqual(len(site.SENT), 1)
+class PhoneRest(Phone):
+    test_send_only_after_tap = test_changed_form_is_not_sent = None
+    def test_practice_mode_offers_every_site(self):
+        over = self.go([job("/gh", "greenhouse")], live=False); self.assertEqual((over["greenhouse:/gh"][0], site.SENT, len(self.offers())), ("ready", [], 1))
     def test_skip(self):
         self.start("/easy"); tap(self.offers()[0], 1); listen(self.store); self.assertEqual((site.SENT, self.store.get("linkedin:/easy")["status"]), ([], "skipped"))
     def test_question_answered_by_phone(self):

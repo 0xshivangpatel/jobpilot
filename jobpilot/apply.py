@@ -100,8 +100,8 @@ def settle(page):
         try: now = page.evaluate("() => [document.body.innerText.length, document.querySelectorAll('input,select,textarea,button').length].join()")
         except BrowserError: now = None
         same = same + 1 if now and now == last else 0; last = now
-        if same >= 2: return
-        page.wait_for_timeout(400)
+        if same >= 3: return
+        page.wait_for_timeout(200)
 
 def walk(page, j, p, saved, docs, store):
     """Fill each step until the final button shows. Never presses it. Returns (page, answers, problem, questions)."""

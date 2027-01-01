@@ -127,6 +127,16 @@ class LinkedInStep(unittest.TestCase):
             b = pw.chromium.launch(channel="chrome", headless=True); g = b.new_page(); g.set_content(page); s = Store()
             used, missing = forms.fill(g, g.locator("#r"), J(), dict(P, shifts_ok="yes"), {}, dict(resume=str(made), letter="", text=""), s); on = g.locator("[role=radio]").first.get_attribute("aria-checked"); b.close(); s.db.close()
         self.assertEqual((used.get("resume"), missing, on), (str(made), [], "true")); self.assertEqual(used["Comfortable with night shift?"][0], "Yes")
+class LinkedInOther(unittest.TestCase):
+    def test_second_version_of_the_same_question(self):
+        from playwright.sync_api import sync_playwright
+        from jobpilot import forms
+        page = "<div id=r><p>Night shift?*</p><fieldset role=radiogroup>" + "".join(f'<div><div><input type=radio name=n id=n{w} aria-label="Comfortable with night shift?"><label for=n{w}></label></div><div><p>{w}</p></div></div>' for w in ("Yes", "No")) + "</fieldset><p>Cloud?</p><label><input type=radio name=c>AWS</label><label><input type=radio name=c>Azure</label></div>"
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(channel="chrome", headless=True); g = b.new_page(); g.set_content(page); s = Store()
+            plain = [f for f in g.locator("#r").evaluate(forms.SCAN) if f["options"] == ["AWS", "Azure"]]
+            used, missing = forms.fill(g, g.locator("#r"), J(), dict(P, shifts_ok="yes"), {}, dict(resume="", letter="", text=""), s); on = g.locator("#nYes").is_checked(); b.close(); s.db.close()
+        self.assertEqual((used.get("Comfortable with night shift?"), missing, on, len(plain)), (["Yes", "setup"], [], True, 1))
 class Gaps(unittest.TestCase):
     def test_years_in_title_and_guards(self):
         q = dict(P, also_titles=["security"])

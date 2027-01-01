@@ -71,29 +71,58 @@ def save_answer(store, row, text):
     saved = config.load("answers.yaml", {}); saved[norm(row["ref"])] = text; config.save("answers.yaml", saved)
     store.answered(row["ref"]); close(store, row["key"])
 
-def listen(store, send_job, wait=25):
-    """Handle taps and replies once. send_job(job id, approved answers) returns a sentence for the person."""
+def approved(store): return table(store).execute("SELECT * FROM phone WHERE kind='job' AND state='approved' ORDER BY rowid").fetchall()
+
+def quietly(what, *a, **k):
+    """A message that fails to arrive must never undo or hold up what was decided."""
+    try: return what(*a, **k)
+    except Offline: return None
+
+def label(row, text):
+    """Replace the buttons under an offer with what became of it."""
+    quietly(call, "editMessageReplyMarkup", chat_id=settings()["chat"], message_id=row["msg"], reply_markup={"inline_keyboard": [[{"text": text[:60], "callback_data": f"s:{row['key']}"}]]})
+
+def so_far(store, row):
+    j = store.get(row["ref"]); st = j["status"] if j else ""
+    if row["state"] == "approved": return "Approved. It is waiting its turn and goes out within a few minutes."
+    return {"applied": "Already sent.", "skipped": "Skipped.", "submitting": "Sending now.", "ready": "Sending now.", "unconfirmed": "Sent, but the site showed no confirmation."}.get(st, f"Not sent. {(j['reason'] if j else '') or 'I will offer it again.'}")[:190]
+
+def listen(store, send_job=None, wait=25):
+    """Handle taps and replies once. An approval is written down at once; sending follows when the browser is free."""
     s = settings()
     for u in call("getUpdates", wait=wait, offset=s.get("offset", 0), timeout=wait, allowed_updates=["message", "callback_query"]):
-        s["offset"] = u["update_id"] + 1; config.save("phone.yaml", s)  # saved first, so a crash cannot replay a tap
-        c, m = u.get("callback_query"), u.get("message")
-        chat = ((c or {}).get("message") or m or {}).get("chat", {}).get("id")
-        if chat != s["chat"] or (c and c["from"]["id"] != s["chat"]): continue
-        if c:
-            what, _, key = (c.get("data") or "").partition(":")
-            row = table(store).execute("SELECT * FROM phone WHERE key=? AND state='open'", (key,)).fetchone()
-            try: call("answerCallbackQuery", callback_query_id=c["id"], text="OK" if row else "Already handled")
-            except Offline: pass
-            if not row: continue
-            if row["kind"] == "question":
-                opts = json.loads(row["data"]); i = int(what) if what.isdigit() else -1
-                if 0 <= i < len(opts): save_answer(store, row, opts[i]); say(f"Saved: {opts[i]}")
-            elif what == "n": close(store, key); store.set(row["ref"], status="skipped", reason="skipped from phone"); say("Skipped.")
-            elif what == "y": close(store, key); say("Sending..."); say(send_job(row["ref"], json.loads(row["data"])))
-        elif m and m.get("text"):
-            to = (m.get("reply_to_message") or {}).get("message_id")
-            row = table(store).execute("SELECT * FROM phone WHERE kind='question' AND msg=? AND state='open'", (to,)).fetchone()
-            if row: save_answer(store, row, m["text"].strip()); say("Saved.")
-            elif m["text"].strip().lower() in ("status", "/status"):
-                from . import dashboard
-                n = dashboard.counts(store); say(f"{n['today']} sent today, {n['applied']} in total. {n['ready']} waiting for your approval, {n['needs_you']} need you.")
+        try: handle(store, s, u)
+        finally: s["offset"] = u["update_id"] + 1; config.save("phone.yaml", s)  # after it is written down; seeing it twice does nothing
+    if send_job: send_all(store, send_job)
+
+def send_all(store, send_job):
+    """Send everything approved so far. send_job(job id, approved answers) returns a sentence for the person."""
+    for row in approved(store):
+        close(store, row["key"])  # first, so a crash can never send twice; the job is then offered again
+        label(row, "Sending..."); text = send_job(row["ref"], json.loads(row["data"]))
+        label(row, "Sent" if text.startswith("Sent") else "Not sent, see below"); quietly(say, text)
+
+def handle(store, s, u):
+    c, m = u.get("callback_query"), u.get("message")
+    chat = ((c or {}).get("message") or m or {}).get("chat", {}).get("id")
+    if chat != s["chat"] or (c and c["from"]["id"] != s["chat"]): return
+    if c:
+        what, _, key = (c.get("data") or "").partition(":")
+        row = table(store).execute("SELECT * FROM phone WHERE key=?", (key,)).fetchone()
+        answer = lambda text: quietly(call, "answerCallbackQuery", callback_query_id=c["id"], text=text)
+        if not row: return answer("This one is no longer known.")
+        if row["state"] != "open": return answer(so_far(store, row) if row["kind"] == "job" else "Already answered.")
+        if row["kind"] == "question":
+            opts = json.loads(row["data"]); i = int(what) if what.isdigit() else -1
+            if 0 <= i < len(opts): save_answer(store, row, opts[i]); answer("Saved"); label(row, f"Saved: {opts[i]}")
+        elif what == "n": close(store, key); store.set(row["ref"], status="skipped", reason="skipped from phone"); answer("Skipped"); label(row, "Skipped")
+        elif what == "y":
+            store.db.execute("UPDATE phone SET state='approved' WHERE key=? AND state='open'", (key,)); store.db.commit()
+            answer("Got it. Sending within a few minutes."); label(row, "Approved, sending soon")
+    elif m and m.get("text"):
+        to = (m.get("reply_to_message") or {}).get("message_id")
+        row = table(store).execute("SELECT * FROM phone WHERE kind='question' AND msg=? AND state='open'", (to,)).fetchone()
+        if row: save_answer(store, row, m["text"].strip()); quietly(say, "Saved.")
+        elif m["text"].strip().lower() in ("status", "/status"):
+            from . import dashboard
+            n = dashboard.counts(store); quietly(say, f"{n['today']} sent today, {n['applied']} in total. {n['ready']} waiting for your approval, {n['needs_you']} need you.")

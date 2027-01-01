@@ -145,7 +145,7 @@ def turns(p, per=8):
     if n > per: titles = [titles[(turn + i) % n] for i in range(per)]
     return [(w, True) for w in p.get("searches") or []] + [(t, False) for t in titles], 24 * -(-n // per) if n > per else 0
 
-def browse(ctx, p, site, hours=24, limit=None, known=lambda id: False, wrong_level=lambda title: False):
+def browse(ctx, p, site, hours=24, limit=None, known=lambda id: False, wrong_level=lambda title: False, between=lambda: None):
     """List results at a normal pace, then open the new ones. Stops if the site asks for a login or a check."""
     limit = limit or (40 if site == "linkedin" else 20)
     page, out, found, seen, unread = ctx.new_page(), [], {}, set(), 0
@@ -156,7 +156,7 @@ def browse(ctx, p, site, hours=24, limit=None, known=lambda id: False, wrong_lev
             for n in range(4 if broad else 1):
                 url = next_page(site, search_url(site, p, words, hours, broad), n)
                 if not url: break
-                page.goto(url, wait_until="domcontentloaded"); page.wait_for_timeout(4000)
+                between(); page.goto(url, wait_until="domcontentloaded"); page.wait_for_timeout(4000)
                 if signed_out(page): return out, f"{site}: not signed in. Run: jobpilot login"
                 links = page.eval_on_selector_all(OTHER[site]["links"] if site in OTHER else LINKS[site], READ_LINKS)
                 if not links and re.search(r"verify you are human|security check|unusual activity|verification required|you have been blocked|access denied", page.inner_text("body"), re.I):
@@ -171,7 +171,7 @@ def browse(ctx, p, site, hours=24, limit=None, known=lambda id: False, wrong_lev
         if not seen: return out, f"{site}: no results could be read"
         for k, href in list(found.items())[:limit]:
             url = f"https://www.linkedin.com/jobs/view/{k}/" if site == "linkedin" else href
-            page.goto(url, wait_until="domcontentloaded"); page.wait_for_timeout(2500)
+            between(); page.goto(url, wait_until="domcontentloaded"); page.wait_for_timeout(2500)
             if signed_out(page): return out, f"{site}: signed out part way"
             if site == "linkedin":
                 try: page.wait_for_function("() => /About the job\\n[\\s\\S]{200}/.test(document.body.innerText)", timeout=6000)
