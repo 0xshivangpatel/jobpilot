@@ -26,9 +26,17 @@ Run these in the project folder. On Mac and Linux use `./jobpilot.sh` in place o
 | `.\jobpilot send` | Open the applications waiting for your click |
 | `.\jobpilot live` / `practice` | Turn automatic sending on or off |
 | `.\jobpilot setup` / `login` | Change your answers, or sign in again |
-| `.\jobpilot schedule 6` | Run every 6 hours (Windows) |
+| `.\jobpilot phone` | Connect Telegram, to approve applications from your phone |
+| `.\jobpilot schedule 4` | Look for jobs every 4 hours, out of sight (Windows) |
+| `.\jobpilot unschedule` | Stop that |
 
-Searching and applying to company sites happen in the background. A window opens only for sign-in and for applications that need your click. Scheduled runs never open one; they need the computer to be on and you to be signed in to Windows.
+Searching and applying to company sites happen in the background. A window opens only for sign-in and for applications that need your click. Scheduled runs never open one.
+
+## While you are away
+
+`phone` walks you through making your own Telegram bot. After that, each LinkedIn-style application arrives as a message with the job, the answers and the letter. Tap **Send application** or **Skip**. Nothing goes out without your tap, and if the form has changed since you approved it, it asks again. Questions it cannot answer arrive there too. A tap sends the application even in practice mode.
+
+`schedule` keeps it running with no window while the computer is on and you are signed in to Windows. It holds off sleep while plugged in. The messages pass through Telegram, so Telegram can see them, including answers such as salary.
 
 ## Where it looks
 
@@ -61,7 +69,7 @@ India, Germany, the US, the UK and Canada have local settings. Other countries u
 
 ## Before you use it
 
-Many job sites, LinkedIn among them, prohibit automated activity and may restrict accounts that use it. That risk is yours. Limits are low by default: 25 applications a day, 10 on LinkedIn. To send automatically on a site that starts as your click, set it to `auto` under `modes` in `data/profile.yaml`. LinkedIn always stays your click.
+Many job sites, LinkedIn among them, prohibit automated activity and may restrict accounts that use it. That risk is yours. Limits are low by default: 25 applications a day, 10 on LinkedIn. To send automatically on a site that starts as your click, set it to `auto` under `modes` in `data/profile.yaml`. LinkedIn always needs your click or your tap.
 
 Practice mode attaches your resume to real forms, and some sites receive a file as soon as it is attached. Tabs opened for your click are real in practice mode too.
 

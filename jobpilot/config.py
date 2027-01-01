@@ -7,7 +7,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("JOBPILOT_DATA", ROOT / "data"))
 PLATFORMS = yaml.safe_load((Path(__file__).parent / "platforms.yaml").read_text(encoding="utf8"))
 
-# Sites where the last click always belongs to the user.
+# Sites where nothing is ever sent without the user approving that one application,
+# by clicking send on the page or by tapping Send on the phone.
 ALWAYS_ONE_CLICK = {"linkedin"}
 DEFAULT_MODES = {"greenhouse": "auto", "lever": "auto", "ashby": "auto", "personio": "one_click", "smartrecruiters": "one_click",
                  "indeed": "one_click", "naukri": "one_click", "arbeitnow": "one_click", "linkedin": "one_click"}

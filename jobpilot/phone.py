@@ -1,0 +1,95 @@
+"""Approve applications and answer questions from Telegram. Only the one paired chat is ever listened to."""
+import getpass, json, os, secrets, time, urllib.request
+from . import config
+from .store import norm
+
+API = os.environ.get("JOBPILOT_TELEGRAM", "https://api.telegram.org")
+class Offline(Exception): pass
+
+def settings(): return config.load("phone.yaml", {})
+def ready(): return bool(settings().get("chat"))
+
+def call(method, token=None, wait=0, **body):
+    token = token or settings()["token"]
+    req = urllib.request.Request(f"{API}/bot{token}/{method}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20 + wait) as r: return json.load(r)["result"]
+    except (OSError, ValueError, KeyError) as e: raise Offline(f"{method}: {type(e).__name__} {getattr(e, 'code', '')}") from None  # never print the address: it holds the token
+
+def say(text, buttons=None, reply=False):
+    body = dict(chat_id=settings()["chat"], text=text[:4000], link_preview_options={"is_disabled": True})
+    if buttons: body["reply_markup"] = {"inline_keyboard": buttons}
+    elif reply: body["reply_markup"] = {"force_reply": True}
+    return call("sendMessage", **body)["message_id"]
+
+def pair(ask=getpass.getpass, tries=60):
+    print("1. In Telegram, open @BotFather and send /newbot. It gives you a token.\n2. Paste the token here. It stays in the data folder on this computer and is not shown.")
+    token = ask("Token: ").strip()
+    try: me = call("getMe", token)
+    except Offline: return print("Telegram did not accept that token.")
+    code = f"{secrets.randbelow(10**6):06}"; offset = 0
+    print(f"3. Open @{me['username']} in Telegram and send it this code: {code}")
+    for _ in range(tries):
+        for u in call("getUpdates", token, wait=10, offset=offset, timeout=10):
+            offset = u["update_id"] + 1; m = u.get("message") or {}
+            if (m.get("text") or "").strip() == code and m["chat"]["type"] == "private":
+                config.save("phone.yaml", dict(token=token, chat=m["chat"]["id"], offset=offset))
+                say("Connected. I will send applications here for you to approve."); print("Connected."); return True
+    print("No code arrived. Run this again to retry.")
+
+def table(store): store.db.execute("CREATE TABLE IF NOT EXISTS phone(key TEXT PRIMARY KEY, kind TEXT, ref TEXT, msg INTEGER, data TEXT, state TEXT)"); return store.db
+def remember(store, kind, ref, msg, data, key): table(store).execute("INSERT INTO phone VALUES(?,?,?,?,?,'open')", (key, kind, ref, msg, json.dumps(data))); store.db.commit()
+def close(store, key): table(store).execute("UPDATE phone SET state='done' WHERE key=?", (key,)); store.db.commit()
+def waiting(store, kind): return table(store).execute("SELECT * FROM phone WHERE kind=? AND state='open'", (kind,)).fetchall()
+
+def shown(used):
+    """What the person approves: every answer that goes out."""
+    return {k: (os.path.basename(v) if isinstance(v, str) else v[0]) for k, v in used.items() if not k.startswith("_")}
+
+def offer(store, j, used, letter, ago):
+    key = secrets.token_hex(6); a = shown(used)
+    lines = "\n".join(f"- {k[:90]}: {str(v)[:160]}" for k, v in a.items())
+    text = f"{j['title']}\n{j['company']}, {j['location']}\nPosted {ago} on {j['site']}\n{j['url']}\n\nAnswers:\n{lines}"
+    if letter: say(f"Cover letter for {j['company']}:\n\n{letter}")
+    msg = say(text, [[{"text": "Send application", "callback_data": f"y:{key}"}, {"text": "Skip", "callback_data": f"n:{key}"}]])
+    remember(store, "job", j["id"], msg, a, key)
+
+def ask_questions(store):
+    asked = {r["ref"] for r in waiting(store, "question")}
+    for q in store.questions():
+        if q["question"] in asked: continue
+        key = secrets.token_hex(6); opts = json.loads(q["options"])
+        if 0 < len(opts) <= 8: msg = say(q["question"], [[{"text": o[:60], "callback_data": f"{i}:{key}"}] for i, o in enumerate(opts)])
+        else: msg = say(q["question"] + "\n\nReply to this message with your answer. I will reuse it." + ("\nOptions: " + ", ".join(opts)[:1500] if opts else ""), reply=True)
+        remember(store, "question", q["question"], msg, opts, key)
+
+def save_answer(store, row, text):
+    saved = config.load("answers.yaml", {}); saved[norm(row["ref"])] = text; config.save("answers.yaml", saved)
+    store.answered(row["ref"]); close(store, row["key"])
+
+def listen(store, send_job, wait=25):
+    """Handle taps and replies once. send_job(job id, approved answers) returns a sentence for the person."""
+    s = settings()
+    for u in call("getUpdates", wait=wait, offset=s.get("offset", 0), timeout=wait, allowed_updates=["message", "callback_query"]):
+        s["offset"] = u["update_id"] + 1; config.save("phone.yaml", s)  # saved first, so a crash cannot replay a tap
+        c, m = u.get("callback_query"), u.get("message")
+        chat = ((c or {}).get("message") or m or {}).get("chat", {}).get("id")
+        if chat != s["chat"] or (c and c["from"]["id"] != s["chat"]): continue
+        if c:
+            what, _, key = (c.get("data") or "").partition(":")
+            row = table(store).execute("SELECT * FROM phone WHERE key=? AND state='open'", (key,)).fetchone()
+            try: call("answerCallbackQuery", callback_query_id=c["id"], text="OK" if row else "Already handled")
+            except Offline: pass
+            if not row: continue
+            if row["kind"] == "question":
+                opts = json.loads(row["data"]); i = int(what) if what.isdigit() else -1
+                if 0 <= i < len(opts): save_answer(store, row, opts[i]); say(f"Saved: {opts[i]}")
+            elif what == "n": close(store, key); store.set(row["ref"], status="skipped", reason="skipped from phone"); say("Skipped.")
+            elif what == "y": close(store, key); say("Sending..."); say(send_job(row["ref"], json.loads(row["data"])))
+        elif m and m.get("text"):
+            to = (m.get("reply_to_message") or {}).get("message_id")
+            row = table(store).execute("SELECT * FROM phone WHERE kind='question' AND msg=? AND state='open'", (to,)).fetchone()
+            if row: save_answer(store, row, m["text"].strip()); say("Saved.")
+            elif m["text"].strip().lower() in ("status", "/status"):
+                from . import dashboard
+                n = dashboard.counts(store); say(f"{n['today']} sent today, {n['applied']} in total. {n['ready']} waiting for your approval, {n['needs_you']} need you.")

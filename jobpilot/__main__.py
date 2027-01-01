@@ -1,8 +1,8 @@
-"""jobpilot setup | login | find | run | send | answer | status | live | practice | schedule"""
-import json, os, subprocess, sys, time, webbrowser
+"""jobpilot setup | login | find | run | send | answer | status | live | practice | phone | schedule | unschedule"""
+import json, os, socket, subprocess, sys, time, traceback, webbrowser
 from contextlib import contextmanager
 from playwright.sync_api import sync_playwright, Error as BrowserError
-from . import apply, config, dashboard, match, sources, tailor
+from . import apply, config, dashboard, match, phone, sources, tailor
 from .store import Store, norm
 
 HOME = {"linkedin": "https://www.linkedin.com/login", "naukri": "https://www.naukri.com/nlogin/login",
@@ -78,14 +78,15 @@ def attempt(page, j, p, store, docs):
     used = {}
     try: page, used, why, missing = apply.walk(page, j, p, config.load("answers.yaml", {}), docs, store)
     except BrowserError as e: why, missing = "page problem: " + str(e).splitlines()[0][:120], []
-    store.set(j["id"], answers={"_letter": docs["text"], **used})
+    store.set(j["id"], answers={"_letter": docs["text"], "_missing": missing, **used})
     if why == "already applied": store.set(j["id"], status="skipped", reason=why); return page, False
     if why: store.set(j["id"], status="needs_you", reason=why + (": " + "; ".join(missing)[:300] if missing else "")); return page, False
     return page, True
 
-def run(p, store):
+def run(p, store, away=False):
+    open_questions = {q["question"] for q in store.questions()}
     for r in store.by_status("needs_you"):  # jobs that were only waiting for answers
-        if r["reason"].startswith("questions") and not any(q["job_id"] == r["id"] for q in store.questions()): store.set(r["id"], status="queued", reason="")
+        if r["reason"].startswith("questions") and not open_questions & set(json.loads(r["answers"]).get("_missing", [])): store.set(r["id"], status="queued", reason="")
     with browser(visible=False) as ctx:
         find(p, store, ctx); pdf_browser, pdf = printer(ctx)
         try:
@@ -100,14 +101,97 @@ def run(p, store):
                 print("    ", store.get(j["id"])["status"], store.get(j["id"])["reason"]); page.close(); dashboard.build(store)
                 time.sleep(float(os.environ.get("JOBPILOT_PAUSE", 20)))
             waiting = [j for j in queue(p, store) if config.mode(p, j["site"]) == "one_click"]
-            for j in waiting[:int(p["daily_limit"])]: documents(j, p, store, pdf)  # so that sending later is instant
+            if away and phone.ready(): offer_by_phone(p, store, ctx, pdf, waiting)
+            else:
+                for j in waiting[:int(p["daily_limit"])]: documents(j, p, store, pdf)  # so that sending later is instant
         finally: pdf_browser.close()
         c = dashboard.counts(store); dashboard.build(store)
         text = f"{c['today']} sent today, {len(waiting)} waiting for your click, {c['needs_you']} need you."
         if store.questions(): text += f" {len(store.questions())} questions to answer."
-        dashboard.notify("Job applications", text)
-    if waiting and "--no-send" not in sys.argv:  # someone is here: now open a window
+        if away and phone.ready(): tell(store, text)
+        else: dashboard.notify("Job applications", text)
+    if waiting and not away:  # someone is here: now open a window
         with browser() as ctx: send(p, store, ctx)
+
+def offer_by_phone(p, store, ctx, pdf, jobs, most=5):
+    """Fill each one in as far as the send button to be sure it works, then ask on the phone."""
+    left = {"linkedin": int(p["linkedin_daily_limit"]) - store.sent_today("linkedin") - sum(r["site"] == "linkedin" for r in store.by_status("ready"))}
+    for j in jobs[:max(0, min(most, 10 - len(store.by_status("ready"))))]:
+        if left.get(j["site"], 99) <= 0: continue
+        left[j["site"]] = left.get(j["site"], 99) - 1
+        docs = documents(j, p, store, pdf); page, ok = attempt(ctx.new_page(), j, p, store, docs); page.close()
+        if ok:
+            store.set(j["id"], status="ready", reason="waiting for your approval on the phone")
+            phone.offer(store, j, json.loads(store.get(j["id"])["answers"]), docs["text"], dashboard.ago(j["posted"]))
+
+def tell(store, text):
+    phone.ask_questions(store)
+    hand = [r for r in store.by_status("needs_you") if not r["reason"].startswith("questions") and not (r["reason"] or "").endswith("(told)")]
+    for r in hand: store.set(r["id"], reason=r["reason"] + " (told)")
+    if hand: text += "\n\nThese need to be finished by hand:\n" + "\n".join(f"{r['title']}, {r['company']}: {r['reason']}\n{r['url']}" for r in hand[:8])
+    if hand or store.questions() or store.sent_today(): phone.say(text)
+
+def send_approved(job_id, approved):
+    """One approved application: fill it in again and send only if it still says exactly what was approved."""
+    p, store = config.profile(), Store()
+    try: return deliver(p, store, dict(store.get(job_id)), approved)
+    finally: store.db.close()
+
+def deliver(p, store, j, approved):
+    job_id = j["id"]
+    if j["status"] != "ready": return "That one was already handled."
+    if store.sent_today() >= int(p["daily_limit"]) or j["site"] == "linkedin" and store.sent_today("linkedin") >= int(p["linkedin_daily_limit"]):
+        store.set(job_id, status="queued", reason=""); return "Today's limit is reached. I will offer it again tomorrow."
+    with browser(visible=False) as ctx:
+        docs = dict(resume=j["resume"], letter=j["letter"], text=json.loads(j["answers"]).get("_letter", ""))
+        page, ok = attempt(ctx.new_page(), j, p, store, docs)
+        if not ok: return f"Not sent: {store.get(job_id)['reason']}\n{j['url']}"
+        if phone.shown(json.loads(store.get(job_id)["answers"])) != approved:
+            store.set(job_id, status="queued", reason=""); return "Not sent: the form changed since you approved it. I will ask again."
+        st, why = apply.submit(page, j, store)
+        store.set(job_id, status=st, reason=why or "approved on your phone", **({} if st in ("applied", "unconfirmed") else {"applied_at": None}))
+    dashboard.build(store)
+    return {"applied": f"Sent: {j['title']} at {j['company']}.", "unconfirmed": f"I pressed send for {j['company']}, but the site showed no confirmation. Please check: {j['url']}"}.get(st, f"Not sent: {why}\n{j['url']}")
+
+def stay_awake():
+    """While plugged in, ask Windows not to sleep. Lasts only as long as this program runs; no setting is changed."""
+    if sys.platform != "win32": return
+    import ctypes
+    power = (ctypes.c_ubyte * 12)(); ctypes.windll.kernel32.GetSystemPowerStatus(power)
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if power[0] == 1 else 0x80000000)
+
+def away(hours, once=False):
+    """Stays running in the background: a job run every few hours, and the phone in between."""
+    lock = socket.socket()
+    try: lock.bind(("127.0.0.1", 47391))
+    except OSError: return  # already running
+    log = open(config.DATA / "away.log", "a", encoding="utf8", buffering=1)
+    note = lambda s: log.write(time.strftime("%Y-%m-%d %H:%M ") + s + "\n")
+    note("started")
+    while True:
+        stay_awake()
+        try:
+            if time.time() - config.load("away.yaml", {}).get("last", 0) >= hours * 3600:
+                config.save("away.yaml", {"last": time.time()}); store = Store(); run(config.profile(), store, away=True)
+                note("run finished: " + ", ".join(f"{v} {k}" for k, v in dashboard.counts(store).items() if v)); store.db.close()
+            if phone.ready():
+                store = Store(); phone.listen(store, send_approved, wait=0 if once else 25); store.db.close()
+            elif not once: time.sleep(30)
+        except phone.Offline as e: note(str(e)); once or time.sleep(60)
+        except (Exception, SystemExit): note(traceback.format_exc()); once or time.sleep(60)
+        if once: return
+
+def schedule(hours):
+    if sys.platform != "win32": raise SystemExit("This command is for Windows. Elsewhere, start this at login: ./jobpilot.sh away 4")
+    start = config.DATA / "away.pyw"  # pythonw shows no window; Windows starts it again if it ever stops
+    start.write_text(f"import os, sys\nos.chdir({str(config.ROOT)!r}); sys.path.insert(0, {str(config.ROOT)!r})\nfrom jobpilot.__main__ import away\naway({hours})\n", encoding="utf8")
+    exe = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    ps = ("$a=New-ScheduledTaskAction -Execute $env:JP_E -Argument ('\"'+$env:JP_S+'\"');"
+          "$t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 10);"
+          "$s=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable;"
+          "Register-ScheduledTask -TaskName JobPilot -Action $a -Trigger $t -Settings $s -Force -ErrorAction Stop | Out-Null")
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], env={**os.environ, "JP_E": exe, "JP_S": str(start)}, check=True)
+    print(f"On. It looks for jobs every {hours} hours while this computer is awake and you are signed in to Windows. Turn it off with: jobpilot unschedule")
 
 def send(p, store, ctx, batch=4):
     """Open filled-in applications in tabs. The user presses the site's own send button; we watch and record it."""
@@ -159,16 +243,16 @@ def start():
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
-    for s in (sys.stdout, sys.stderr): s.reconfigure(encoding="utf8", errors="replace")
+    for s in filter(None, (sys.stdout, sys.stderr)): s.reconfigure(encoding="utf8", errors="replace")
     if cmd == "setup": return config.setup()
     if cmd == "start": return start()
-    if cmd not in ("login", "find", "run", "send", "answer", "status", "live", "practice", "schedule"): return print(__doc__)
+    if cmd not in ("login", "find", "run", "send", "answer", "status", "live", "practice", "phone", "schedule", "unschedule", "away"): return print(__doc__)
     p, store = config.profile(), Store()
     if cmd == "login": login(p)
     elif cmd == "find":
         with browser(visible=False) as ctx: find(p, store, ctx)
         for j in queue(p, store)[:30]: print(f"  {dashboard.ago(j['posted']):>12}  {j['company']}: {j['title']} ({j['location'][:40]})")
-    elif cmd == "run": run(p, store)
+    elif cmd == "run": run(p, store, away="--no-send" in sys.argv)
     elif cmd == "send":
         for r in store.by_status("ready"): store.set(r["id"], status="queued")
         with browser() as ctx: send(p, store, ctx)
@@ -180,12 +264,10 @@ def main():
         if p["live"]:
             for r in store.by_status("practiced"): store.set(r["id"], status="queued", reason="")
         print("Live: company applications will be sent automatically." if p["live"] else "Practice: forms are filled in but not sent.")
-    elif cmd == "schedule":
-        if sys.platform != "win32": raise SystemExit("This command is for Windows. Elsewhere, add to cron: ./jobpilot.sh run --no-send")
-        hours = sys.argv[2] if len(sys.argv) > 2 else "6"
-        bat = config.DATA / "scheduled_run.bat"; bat.write_text(f'cd /d "{config.ROOT}"\r\n"{sys.executable}" -m jobpilot run --no-send >> "{config.DATA / "run.log"}" 2>&1\r\n', encoding="utf8")
-        subprocess.run(["schtasks", "/Create", "/F", "/TN", "JobPilot", "/SC", "HOURLY", "/MO", str(int(hours)), "/TR", f'"{bat}"'], check=True)
-        print(f"Runs every {hours} hours while you are signed in to Windows. Stop it with: schtasks /Delete /TN JobPilot")
+    elif cmd == "phone": phone.pair()
+    elif cmd == "schedule": schedule(float(sys.argv[2]) if len(sys.argv) > 2 else 4)
+    elif cmd == "unschedule": subprocess.run(["powershell", "-NoProfile", "-Command", "Stop-ScheduledTask JobPilot; Unregister-ScheduledTask JobPilot -Confirm:$false"])
+    elif cmd == "away": away(float(sys.argv[2]) if len(sys.argv) > 2 else 4)
     if cmd not in ("status",): dashboard.build(store)
 
 if __name__ == "__main__": main()

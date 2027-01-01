@@ -22,7 +22,8 @@ def ask_model(prompt):
         _down = "Claude command line not found"; raise Unavailable(_down)
     try:
         r = subprocess.run([exe, "-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config", "--safe-mode", "--no-session-persistence",
-                            "--system-prompt", SYSTEM], input=prompt, capture_output=True, text=True, encoding="utf8", timeout=120, cwd=config.DATA)
+                            "--system-prompt", SYSTEM], input=prompt, capture_output=True, text=True, encoding="utf8", timeout=120, cwd=config.DATA,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired: raise Unavailable("Claude took too long")
     if r.returncode:
         msg = (r.stdout + r.stderr).strip()[:200]
