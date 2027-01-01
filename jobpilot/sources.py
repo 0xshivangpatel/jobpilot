@@ -135,8 +135,12 @@ def browse(ctx, p, site, hours=24, limit=15, known=lambda id: False, wrong_level
     """Read a small number of fresh results at a normal pace. Stops if the site asks for a login or a check."""
     page, out, seen, unread = ctx.new_page(), [], set(), 0
     try:
-        share = max(2, -(-limit // max(1, len(p["roles"]))))  # every job title gets its turn
-        for role in p["roles"]:
+        # A long list of titles is spread over several runs, to keep each visit to a site short.
+        n, per = len(p["roles"]), 8; turn = int(p.get("_turn", 0)) * per
+        roles = p["roles"] if n <= per else [p["roles"][(turn + i) % n] for i in range(per)]
+        if n > per: hours = max(hours, 24 * -(-n // per))
+        share = max(2, -(-limit // max(1, len(roles))))  # every job title gets its turn
+        for role in roles:
             took = 0
             if len(out) >= limit: break
             page.goto(search_url(site, p, role, hours), wait_until="domcontentloaded"); page.wait_for_timeout(4000)
@@ -153,6 +157,9 @@ def browse(ctx, p, site, hours=24, limit=15, known=lambda id: False, wrong_level
                 url = f"https://www.linkedin.com/jobs/view/{k}/" if site == "linkedin" else href
                 page.goto(url, wait_until="domcontentloaded"); page.wait_for_timeout(2500)
                 if signed_out(page): return out, f"{site}: signed out part way"
+                if site == "linkedin":
+                    try: page.wait_for_function("() => /About the job\\n[\\s\\S]{200}/.test(document.body.innerText)", timeout=6000)
+                    except Exception: pass
                 j = read_posting(page, site, k, url)
                 unread += not j
                 if j:
@@ -161,6 +168,16 @@ def browse(ctx, p, site, hours=24, limit=15, known=lambda id: False, wrong_level
         if not seen: return out, f"{site}: no results could be read"
         return out, f"{site}: {unread} job pages could not be read, possibly blocked" if unread else None
     except Exception as e: return out, f"{site}: {str(e).splitlines()[0]}"
+    finally: page.close()
+
+def reread(ctx, j):
+    """Fetch the description again when it was missed the first time."""
+    page = ctx.new_page()
+    try:
+        page.goto(j["url"], wait_until="domcontentloaded"); page.wait_for_timeout(7000)
+        new = None if signed_out(page) else read_posting(page, j["site"], j["id"].split(":", 1)[1], j["url"])
+        return (new or {}).get("description") or ""
+    except Exception: return ""
     finally: page.close()
 
 def read_posting(page, site, k, url):

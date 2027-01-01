@@ -38,13 +38,49 @@ def read(name):
     return f.read_text(encoding="utf8") if f.exists() else ""
 
 def structure_resume():
-    shape = {"name": "", "contact": [""], "summary": "", "skills": [""], "experience": [{"title": "", "company": "", "dates": "", "bullets": [""]}],
+    shape = {"name": "", "contact": [""], "summary": "", "certifications": [""], "skills": [""], "experience": [{"title": "", "company": "", "dates": "", "bullets": [""]}],
              "projects": [{"title": "", "dates": "", "bullets": [""]}], "education": [{"title": "", "dates": "", "details": ""}], "other": [""]}
-    try: d = ask_model(f"<resume>{read('resume.txt')}</resume>\nCopy this resume word for word into this JSON shape, leaving out nothing:\n{json.dumps(shape)}")
+    raw = read("resume.txt")
+    try: d = ask_model(f"<resume>{raw}</resume>\nCopy this resume word for word into this JSON shape, leaving out nothing:\n{json.dumps(shape)}")
     except Unavailable as e:
-        print(f"Resume tailoring is off for now ({e}). Your original file will be sent instead."); return False
+        print(f"Resume tailoring is off for now ({e})."); return False
+    if words(" ".join(strings(d))) - words(raw): print("The resume could not be copied exactly, so tailoring is off."); return False
     (config.DATA / "resume.json").write_text(json.dumps(d, indent=1, ensure_ascii=False), encoding="utf8")
     return True
+
+def signed_in():
+    """Cheap check that asks no question of the model."""
+    exe = shutil.which("claude")
+    try: return bool(exe) and json.loads(subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout).get("loggedIn") is True
+    except (ValueError, OSError, subprocess.SubprocessError): return False
+
+def ready():
+    """True if resumes can be tailored now. Rebuilds the structured copy when the resume has changed."""
+    a, b = config.DATA / "resume.json", config.DATA / "resume.txt"
+    if not b.exists(): return False
+    if a.exists() and a.stat().st_mtime >= b.stat().st_mtime:
+        try: ask_model('Return {"ok": true}'); return True
+        except Unavailable: return False
+    return structure_resume()
+
+def strings(d): return [d] if isinstance(d, str) else [s for x in (d.values() if isinstance(d, dict) else d if isinstance(d, list) else []) for s in strings(x)]
+def words(s): return set(re.findall(r"[a-z0-9][a-z0-9+#]*", s.lower()))
+
+def supported(text, *sources):
+    """First check: no number, name, tool or acronym that the sources do not contain."""
+    if not isinstance(text, str) or not text.strip() or invented_numbers(text, *sources): return False
+    known = words(" ".join(sources)); text = re.sub(r"(^|[.!?:]\s+|\n\s*)([A-Z][a-z]+)\b", lambda m: m[1] + m[2].lower(), text)
+    named = [t for t in re.findall(r"[A-Za-z0-9][\w+#./-]*", text) if re.search(r"[A-Z0-9]", t) and t != "I"]
+    return all(words(t) <= known for t in named)
+
+def unsupported(pairs, raw):
+    """Second check: a fresh look at every changed line. Returns the positions that claim more than the resume does."""
+    if not pairs: return set()
+    listed = json.dumps([dict(n=i, original=o, new=n) for i, (o, n) in enumerate(pairs)], ensure_ascii=False)
+    bad = ask_model(f"<resume>{raw}</resume>\n<lines>{listed}</lines>\nCheck each new line strictly. It fails if it states or implies any skill, tool, duty, result, scope or seniority "
+                    'that its original and the resume do not state. Wording and emphasis may differ. Return {"fail":[numbers of failing lines]}.').get("fail")
+    if not isinstance(bad, list): raise Unavailable("the fact check gave no usable reply")
+    return {int(x) for x in bad if str(x).isdigit()}
 
 def reorder(items, order):
     """Apply an order from the model; bad or missing positions cannot drop or add anything."""
@@ -69,16 +105,30 @@ def tailor(j, p):
     raw = read("resume.json"); base = json.loads(raw) if raw else None
     if not base: return None, letter_from_sample(j, p), "original resume used"
     prompt = (f"<resume>{raw}</resume>\n<letter>{read('letter.txt')}</letter>\n{job_text(j)}\n"
-              'Return {"skills":[positions of skills, most relevant first],"bullets":[[for each experience, bullet positions, most relevant first]],'
-              '"projects":[project positions],"letter":"cover letter for this job, in the voice and length of the sample, no placeholders"}. Positions start at 0.')
-    try: r = ask_model(prompt)
+              "Tailor the resume to this job: put first what the job asks for, and where the resume truthfully covers a requirement, say it in the job's own words. "
+              "Never mention a requirement the resume does not cover. Keep every bullet's facts and numbers. About the same length as the original.\n"
+              'Return {"summary":"rewritten summary","skills":[positions of skills, most relevant first],"bullets":[[for each experience, {"i":bullet position,"text":"reworded bullet"}, most relevant first]],'
+              '"project_bullets":[[the same for each project]],"projects":[project positions],"letter":"cover letter for this job, in the voice and length of the sample (or under 250 words), no placeholders"}. Positions start at 0.')
+    try:
+        r = ask_model(prompt); changes = []  # (holder, key, original, new)
+        def reword(entries, plans):
+            for x, plan in zip(entries or [], plans or []):
+                plan = [q if isinstance(q, dict) else {"i": q} for q in plan] if isinstance(plan, list) else []
+                old = x.get("bullets") or []; texts = {q.get("i"): q.get("text") for q in plan if isinstance(q.get("i"), int)}
+                x["bullets"] = reorder(old, [q.get("i") for q in plan])
+                for n, line in enumerate(x["bullets"]):
+                    new = texts.get(old.index(line))
+                    if new and new != line and supported(new, line, raw): changes.append((x["bullets"], n, line, new.strip()))
+        reword(base.get("experience"), r.get("bullets")); reword(base.get("projects"), r.get("project_bullets"))
+        if supported(r.get("summary"), raw) and len(r["summary"]) < 900: changes.append((base, "summary", base.get("summary") or "", r["summary"].strip()))
+        letter = str(r.get("letter") or "").strip()
+        good = letter and not re.search(r"\[[^\]]+\]", letter) and supported(letter, raw, read("letter.txt"), j["title"], j["company"], j["location"] or "", "Dear Hiring Manager Team Sincerely Regards")
+        bad = unsupported([c[2:] for c in changes] + ([("(a cover letter)", letter)] if good else []), raw)
     except Unavailable as e: return None, letter_from_sample(j, p), f"not tailored: {e}"
-    base["skills"] = reorder(base.get("skills") or [], r.get("skills"))
-    for x, order in zip(base.get("experience") or [], r.get("bullets") or []): x["bullets"] = reorder(x.get("bullets") or [], order if isinstance(order, list) else [])
-    base["projects"] = reorder(base.get("projects") or [], r.get("projects"))
-    letter = str(r.get("letter") or "").strip()
-    if not letter or re.search(r"\[[^\]]+\]", letter) or invented_numbers(letter, raw, read("letter.txt"), j["title"], j["company"]):
-        return base, letter_from_sample(j, p), "letter draft failed the fact check"
+    for n, (holder, key, _, new) in enumerate(changes):
+        if n not in bad: holder[key] = new
+    base["skills"] = reorder(base.get("skills") or [], r.get("skills")); base["projects"] = reorder(base.get("projects") or [], r.get("projects"))
+    if not good or len(changes) in bad: return base, letter_from_sample(j, p), "letter draft failed the fact check"
     return base, letter, "tailored"
 
 def draft_answer(question, options, j, p):
@@ -96,29 +146,33 @@ def draft_answer(question, options, j, p):
 CSS = ("@page{size:A4;margin:15mm}body{font:10.5pt/1.4 Calibri,Arial,sans-serif;color:#111}h1{font-size:20pt;margin:0}h2{font-size:11.5pt;border-bottom:1px solid #888;"
        "margin:12px 0 5px;text-transform:uppercase}ul{margin:3px 0 7px;padding-left:18px}.r{display:flex;justify-content:space-between}p{margin:0 0 9px}")
 
-def resume_html(d):
+def resume_html(d, links=None):
     e = lambda s: html.escape(str(s or ""))
+    def contact(c): u = (links or {}).get(str(c).strip().lower()); return f'<a href="{e(u)}">{e(c)}</a>' if u else e(c)
     def entry(x):
         head = " | ".join(e(x.get(k)) for k in ("title", "company") if x.get(k))
         body = "<ul>" + "".join(f"<li>{e(b)}</li>" for b in x["bullets"]) + "</ul>" if x.get("bullets") else e(x.get("details"))
         return f"<div class=r><b>{head}</b><span>{e(x.get('dates'))}</span></div>{body}"
-    out = f"<h1>{e(d.get('name'))}</h1><div>{' | '.join(e(c) for c in d.get('contact') or [])}</div>"
+    out = f"<h1>{e(d.get('name'))}</h1><div>{' | '.join(contact(c) for c in d.get('contact') or [])}</div>"
     if d.get("summary"): out += f"<h2>Summary</h2>{e(d['summary'])}"
+    if d.get("certifications"): out += "<h2>Certifications</h2><ul>" + "".join(f"<li>{e(x)}</li>" for x in d["certifications"]) + "</ul>"
     if d.get("skills"): out += f"<h2>Skills</h2>{', '.join(e(s) for s in d['skills'])}"
     for k in ("experience", "projects", "education"):
         if d.get(k): out += f"<h2>{k}</h2>" + "".join(entry(x) for x in d[k])
     if d.get("other"): out += "<h2>Additional</h2><ul>" + "".join(f"<li>{e(x)}</li>" for x in d["other"]) + "</ul>"
     return f"<meta charset=utf8><style>{CSS}</style>{out}"
 
+def folder_of(j): return config.DATA / "documents" / re.sub(r"[^\w-]+", "_", f"{j['company']}_{j['title']}_{j['id'][-8:]}")[:90]
+
 def prepare(j, p, pdf):
     """Write this job's documents. pdf(html, path) renders a page. Returns (resume path, letter path, letter text, note)."""
-    folder = config.DATA / "documents" / re.sub(r"[^\w-]+", "_", f"{j['company']}_{j['title']}_{j['id'][-8:]}")[:90]
+    folder = folder_of(j)
     folder.mkdir(parents=True, exist_ok=True)
     who = re.sub(r"\W+", "_", p["full_name"])
     resume, letter, note = tailor(j, p)
     rpath = p.get("resume_file") or ""
     if resume:
-        rpath = str(folder / f"{who}_Resume.pdf"); pdf(resume_html(resume), rpath)
+        rpath = str(folder / f"{who}_Resume.pdf"); pdf(resume_html(resume, {"linkedin": p.get("linkedin"), "github": p.get("github")}), rpath)
     lpath = ""
     if letter:
         lpath = str(folder / f"{who}_Cover_Letter.pdf")

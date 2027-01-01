@@ -40,6 +40,8 @@ def wrong_level(title, p):
 def years_needed(desc):
     """Lowest number of years the posting asks for, or None."""
     found = []
+    for n, w in enumerate("one two three four five six seven eight nine ten".split(), 1): desc = re.sub(rf"\b{w}\b(?=[\s+-]*(plus|or more|to|years?|yrs?)\b)", str(n), desc, flags=re.I)
+    desc = re.sub(r"(\d) (?:plus|or more) (?=years?|yrs?)", r"\1+ ", desc, flags=re.I)
     for m in re.finditer(r"(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d{1,2}\+?)?\s*(?:years?|yrs?|jahren?|-?\s?jährige[rn]?)\b(.{0,60})", desc.lower()):
         before = desc.lower()[max(0, m.start() - 60):m.start()]
         if int(m[1]) <= 20 and re.search(r"experience|erfahrung|exp\b|working|hands-on", before + m[2]): found.append(int(m[1]))
@@ -53,7 +55,9 @@ def check(j, p):
     title, desc, loc = j["title"], j["description"] or "", (j["location"] or "").lower()
     want = p["level"].lower()
     role = max((len(words(r) & words(title)) / max(1, len(words(r))) for r in p["roles"]), default=0)
-    if role < 0.99: return None, "different role"
+    if role < 0.99 and not in_place(title.lower(), [t.lower() for t in p.get("also_titles") or []]): return None, "different role"
+    for x in p.get("exclude") or []:  # a word in the title, or a theme of the whole posting
+        if in_place(title.lower(), [x.lower()]) or len(re.findall(rf"\b{re.escape(x)}\b", desc, re.I)) > 1: return None, f"about {x}"
 
     lv = title_level(title)
     if lv and lv != want and not (want == "junior" and lv == "intern" and "internship" in p["employment"]):

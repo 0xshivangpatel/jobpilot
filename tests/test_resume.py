@@ -33,4 +33,10 @@ class Resume(unittest.TestCase):
         w = "waiting for your approval on the phone"; self.add("lost", status="ready", reason=w); self.add("open", status="ready", reason=w); self.add("sent", status="submitting", applied_at=time.time() - 999)
         s = Store(); phone.remember(s, "job", "open", 1, {}, "k"); self.assertTrue(app.recover(s)); s.db.close()
         self.assertEqual([self.status(x) for x in ("lost", "open", "sent")], ["queued", "ready", "unconfirmed"])
+class Held(Resume):
+    def test_starts_when_claude_signs_in(self):
+        from jobpilot import tailor
+        old = tailor.signed_in, app._looked; self.addCleanup(lambda: (setattr(tailor, "signed_in", old[0]), setattr(app, "_looked", old[1])))
+        config.save("away.yaml", {"last": time.time(), "held": True}); app._looked = 0; tailor.signed_in = lambda: False; self.go(); self.assertEqual(self.runs, [])
+        app._looked = 0; tailor.signed_in = lambda: True; self.go(); self.assertEqual(len(self.runs), 1)
 if __name__ == "__main__": unittest.main()

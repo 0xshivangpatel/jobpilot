@@ -39,8 +39,9 @@ def login(p):
         input("Sign in to each tab yourself. Your passwords are not read or stored by this program.\nPress Enter here when you are done... ")
 
 def find(p, store, ctx):
+    state = config.load("state.yaml", {}); p = dict(p, _turn=state.get("turn", 0))
     jobs, errors = sources.boards(p["country"])
-    last = config.load("state.yaml", {}).get("last_search", 0)
+    last = state.get("last_search", 0)
     hours = min(720, max(6, round((time.time() - last) / 3600) + 1)) if last else 168
     for s in sites(p):
         got, err = sources.browse(ctx, p, s, hours, known=lambda id: store.get(id) is not None, wrong_level=lambda t: match.wrong_level(t, p))
@@ -53,7 +54,7 @@ def find(p, store, ctx):
             try: score, why = match.check(sources.details(j), p)
             except (OSError, ValueError) as e: errors.append(f"{j['company']}: {e}"); continue
         if score is not None: new += store.add(dict(j, score=score, status="queued", reason=""))
-    config.save("state.yaml", {"last_search": time.time()})
+    config.save("state.yaml", {"last_search": time.time(), "turn": p["_turn"] + 1})
     for e in errors: print("  note:", e)
     print(f"Checked {len(jobs)} postings, {new} new ones fit."); return new
 
@@ -66,15 +67,29 @@ def queue(p, store):
         out.append((next(s for lim, s in ((6, 6), (24, 5), (72, 4), (168, 3), (1e9, 2)) if h <= lim), (j["score"] or 0) % 100, j))
     return [j for *_, j in sorted(out, key=lambda x: (-x[0], -x[1]))]
 
-def documents(j, p, store, pdf):
-    if j.get("resume") and os.path.exists(j["resume"]) and j.get("answers"):
+def documents(j, p, store, pdf, ctx=None):
+    always = p.get("tailor", "").lower() == "always"
+    if j.get("resume") and os.path.exists(j["resume"]) and j.get("answers") and not (always and j["resume"] == p.get("resume_file")):
         return dict(resume=j["resume"], letter=j["letter"], text=json.loads(j["answers"]).get("_letter", ""))
+    if len(j["description"] or "") < 400 and ctx:
+        more = sources.reread(ctx, j)
+        if len(more) > len(j["description"] or ""): j["description"] = more; store.set(j["id"], description=more)
+    if always and len(j["description"] or "") < 400: return None  # nothing to tailor to
     r, l, text, note = tailor.prepare(j, p, pdf)
+    if always and r == (p.get("resume_file") or ""): return None  # wait rather than send a general resume
     store.set(j["id"], resume=r, letter=l, answers={"_letter": text, "_note": note})
     return dict(resume=r, letter=l, text=text)
 
+def tidy(store):
+    """Once a job is sent or skipped, its tailored files have done their work. The user's own resume is never touched."""
+    import shutil
+    for r in store.by_status("applied") + store.by_status("skipped"):
+        f = tailor.folder_of(r)
+        if f.exists(): shutil.rmtree(f, ignore_errors=True); store.set(r["id"], resume="", letter="")
+
 def attempt(page, j, p, store, docs):
     """Fill one application. Returns (page, True if it is waiting at the final button)."""
+    if docs is None: return page, False  # not tailored yet: stays in the queue
     used = {}
     try: page, used, why, missing = apply.walk(page, j, p, config.load("answers.yaml", {}), docs, store)
     except (BrowserError, ValueError) as e: why, missing = "page problem: " + str(e).splitlines()[0][:120], []
@@ -84,6 +99,8 @@ def attempt(page, j, p, store, docs):
     return page, True
 
 def run(p, store, away=False):
+    tidy(store); tailor._down = None  # the user may have signed in since the last run
+    if p.get("tailor", "").lower() == "always" and not tailor.ready(): print("Resumes cannot be tailored now, so nothing will be applied to. Jobs are still collected.")
     if vault.ready() and p.get("make_accounts", "").lower() == "yes":  # jobs that were waiting for the vault or a confirmed email
         for r in store.by_status("needs_you"):
             if re.search(r"password vault|Bitwarden command line|confirm your address|" + apply.ACCOUNT, r["reason"] or ""): store.set(r["id"], status="queued", reason="")
@@ -97,7 +114,9 @@ def run(p, store, away=False):
                 if store.sent_today() >= int(p["daily_limit"]): print("Daily limit reached; the rest stay in the queue."); break
                 if config.mode(p, j["site"]) != "auto": continue
                 print(f"  {j['company']}: {j['title']}")
-                page, ok = attempt(ctx.new_page(), j, p, store, documents(j, p, store, pdf))
+                docs = documents(j, p, store, pdf, ctx)
+                if docs is None: continue
+                page, ok = attempt(ctx.new_page(), j, p, store, docs)
                 if ok and not p["live"]: store.set(j["id"], status="practiced", reason="filled in, not sent")
                 elif ok:
                     st, why = apply.submit(page, j, store); store.set(j["id"], status=st, reason=why, **({} if st in ("applied", "unconfirmed") else {"applied_at": None}))
@@ -122,12 +141,13 @@ def offer_by_phone(p, store, ctx, pdf, jobs, most=5):
     for j in jobs[:max(0, min(most, 10 - len(store.by_status("ready"))))]:
         if left.get(j["site"], 99) <= 0: continue
         left[j["site"]] = left.get(j["site"], 99) - 1
-        docs = documents(j, p, store, pdf); page, ok = attempt(ctx.new_page(), j, p, store, docs); page.close()
+        docs = documents(j, p, store, pdf, ctx); page, ok = attempt(ctx.new_page(), j, p, store, docs); page.close()
         if ok:
             store.set(j["id"], status="ready", reason="waiting for your approval on the phone")
             phone.offer(store, j, json.loads(store.get(j["id"])["answers"]), docs["text"], dashboard.ago(j["posted"]))
 
 def tell(store, text):
+    if tailor._down: text += f"\n\nApplications are waiting because resumes cannot be tailored: {tailor._down}"
     phone.ask_questions(store)
     hand = [r for r in store.by_status("needs_you") if not r["reason"].startswith("questions") and not (r["reason"] or "").endswith("(told)")]
     for r in hand: store.set(r["id"], reason=r["reason"] + " (told)")
@@ -153,7 +173,7 @@ def deliver(p, store, j, approved):
             store.set(job_id, status="queued", reason=""); return "Not sent: the form changed since you approved it. I will ask again."
         st, why = apply.submit(page, j, store)
         store.set(job_id, status=st, reason=why or "approved on your phone", **({} if st in ("applied", "unconfirmed") else {"applied_at": None}))
-    dashboard.build(store)
+    tidy(store); dashboard.build(store)
     return {"applied": f"Sent: {j['title']} at {j['company']}.", "unconfirmed": f"I pressed send for {j['company']}, but the site showed no confirmation. Please check: {j['url']}"}.get(st, f"Not sent: {why}\n{j['url']}")
 
 def awake_seconds():
@@ -179,10 +199,15 @@ def recover(store):
         except phone.Offline: pass
     return again
 
+_looked = 0
 def due_run(hours, note):
     """Run if it is time, or if the last run was cut short. An unfinished run is repeated; jobs already handled are not."""
     st = config.load("away.yaml", {}); tries = st.get("tries", 0) if st.get("unfinished") else 0
-    if not (0 < tries < 3) and time.time() - st.get("last", 0) < hours * 3600: return
+    if not (0 < tries < 3) and time.time() - st.get("last", 0) < hours * 3600:
+        global _looked
+        if not st.get("held") or time.time() - _looked < 300: return
+        _looked = time.time()
+        if not tailor.signed_in(): return  # jobs wait for tailoring: start as soon as Claude is signed in
     if not online(): return  # just woken up: wait for the network
     config.save("away.yaml", {"last": time.time(), "unfinished": True, "tries": tries + 1})
     searched = config.load("state.yaml", {}); store = Store()
@@ -196,7 +221,7 @@ def due_run(hours, note):
                 if r["id"] not in before and r["reason"].startswith("page problem"): store.set(r["id"], status="queued", reason="")
             config.save("away.yaml", {"last": time.time(), "unfinished": True, "tries": 1})
             return note("the computer slept during this run; picking it up again")
-        config.save("away.yaml", {"last": time.time(), "unfinished": False})
+        config.save("away.yaml", {"last": time.time(), "unfinished": False, "held": bool(tailor._down)})
         note("run finished: " + ", ".join(f"{v} {k}" for k, v in dashboard.counts(store).items() if v))
     finally: store.db.close()
 

@@ -54,6 +54,14 @@ You still do CAPTCHAs and email confirmations. It never makes or uses Google, Mi
 
 Open this folder in Claude Code and it reads [CLAUDE.md](CLAUDE.md), which tells it to work hands off: check runs, fix what broke, and, if you connect your email and allow accounts in setup, open employers' confirmation links for you.
 
+## Tailored to each posting
+
+With Claude signed in (`claude auth login`), the summary, bullets, skill order and cover letter are fitted to each job description. Every changed line is checked twice: first for any number, name or tool your resume does not contain, then by a second reading that looks for anything claimed beyond it. A line that fails keeps your original wording. Set `tailor: always` in `data/profile.yaml` to hold applications back whenever tailoring is not possible. Tailored files are deleted once the application is sent.
+
+## Casting a wider net
+
+`roles` are the titles it searches for. A list longer than 8 is spread over several runs. In `data/profile.yaml`, `also_titles` are words that make any title count (such as `cyber`), and `exclude` are themes to leave out (such as `cctv`).
+
 ## Schools on long forms
 
 Some employers ask for the degree of each school. Add them to `data/profile.yaml` and they are filled in:

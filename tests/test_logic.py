@@ -58,6 +58,30 @@ class Tailor(unittest.TestCase):
         self.assertEqual(r["skills"], ["Go", "Python", "SQL"]); self.assertEqual(r["experience"][0]["bullets"], ["two", "one"]); self.assertEqual(letter, "Dear Acme, I want the Software Engineer job.")
     def test_invented_number_in_answer(self):
         tailor.ask_model = lambda p: dict(answer="I have 7 years"); self.assertIsNone(tailor.draft_answer("Why you?", None, J(), P))
+class Wide(unittest.TestCase):
+    def test_years_in_words(self): self.assertEqual(match.years_needed("Three plus years of experience in security"), 3); self.assertEqual(match.years_needed("one to two years of experience"), 1)
+    def test_also_and_exclude(self):
+        q = dict(P, also_titles=["cyber"], exclude=["cctv"])
+        self.assertIsNotNone(match.check(J(title="Cyber Risk Associate"), q)[0]); self.assertEqual(match.check(J(title="Cyber Risk Associate"), P)[1], "different role")
+        self.assertIn("cctv", match.check(J(title="Cyber Associate", description="Watch CCTV. CCTV monitoring"), q)[1])
+class Reword(unittest.TestCase):
+    RAW = "Asha GIAC GCIH Dev Python SQL. Monitored logs with Splunk. Wrote 3 reports"
+    def go(self, text, fail=(), summary="Security analyst skilled in Python."):
+        old = tailor.ask_model; self.addCleanup(setattr, tailor, "ask_model", old); self.addCleanup((config.DATA / "resume.json").unlink, missing_ok=True)
+        (config.DATA / "resume.json").write_text(json.dumps(dict(name="Asha", summary="Old", skills=["Python", "SQL"], certifications=["GIAC GCIH"], experience=[dict(title="Dev", company="B", bullets=["Monitored logs with Splunk", "Wrote 3 reports"])], projects=[])))
+        tailor.ask_model = lambda q: dict(fail=list(fail)) if "<lines>" in q else dict(summary=summary, bullets=[[dict(i=1, text="Wrote 3 reports"), dict(i=0, text=text)]], letter="")
+        return tailor.tailor(J(), P)[0]
+    def test_rewording_is_kept(self): r = self.go("Performed log monitoring in Splunk"); self.assertEqual(r["experience"][0]["bullets"], ["Wrote 3 reports", "Performed log monitoring in Splunk"]); self.assertIn("Python", r["summary"])
+    def test_new_tool_or_number_is_refused(self):
+        for bad in ("Monitored logs with Splunk and QRadar", "Monitored 500 logs with Splunk"): self.assertIn("Monitored logs with Splunk", self.go(bad)["experience"][0]["bullets"])
+    def test_second_reading_can_refuse(self): self.assertIn("Monitored logs with Splunk", self.go("Led a team monitoring logs with Splunk", fail=[0])["experience"][0]["bullets"])
+    def test_files_go_after_sending_and_original_stays(self):
+        from jobpilot import __main__ as app; from jobpilot.store import Store
+        s = Store(); own = config.DATA / "own.pdf"; own.write_text("x")
+        for i, st in (("sent-0001", "applied"), ("wait-0002", "unconfirmed")):
+            s.add(dict(id=i, site="lever", company="C" + i, title="t", location="", url="u", apply_url="u", description="", posted=0, score=1, status="queued", reason="")); s.set(i, status=st)
+            d = tailor.folder_of(s.get(i)); d.mkdir(parents=True, exist_ok=True); (d / "Resume.pdf").write_text("x")
+        app.tidy(s); self.assertFalse(tailor.folder_of(s.get("sent-0001")).exists()); self.assertTrue(tailor.folder_of(s.get("wait-0002")).exists()); self.assertTrue(own.exists()); s.db.close()
 class Schools(unittest.TestCase):
     O = ["Associates", "Bachelors", "Certification", "High School Certificate", "Masters", "Postgraduate Diploma", "Undergraduate"]
     def test_degree_follows_the_school_and_is_never_raised(self):
