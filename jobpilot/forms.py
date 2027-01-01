@@ -276,7 +276,7 @@ def fill(page, root, j, p, saved, docs, store, ignore=()):
         if f["kind"] == "combo":
             if f["filled"]:  # kept in the site's draft: still shown, so nothing is approved unseen
                 there = " ".join((el.inner_text() if f.get("button") else el.input_value() if el.evaluate("e => 'value' in e") else "").split())
-                if there: used[label] = [there[:120], "site"]
+                if there and not el.evaluate("e => !!e.closest('header,nav,[role=banner],[data-automation-id=header],[data-automation-id=utilityButtonBar]')"): used[label] = [there[:120], "site"]
                 continue
             scope, opts = combo_options(page, el)
             f["options"] = opts if opts and not (len(opts) == 1 and re.search("no options|loading|type", opts[0], re.I)) else None

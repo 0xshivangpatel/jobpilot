@@ -7,7 +7,7 @@ THANKS = r"application (has been |was |is )?(successfully )?(submitted|received|
 ALREADY = r"already applied|you('ve| have) (already )?applied|applied \d+ \w+ ago"
 SUBMIT = re.compile(r"^\s*(submit( your)?( my)?( application)?|send application|bewerbung (ab)?(senden|schicken))\s*$", re.I)
 NEXT = re.compile(r"^\s*(next|continue|review|review your application|save and continue|continue to next step|weiter|fortfahren)\s*$", re.I)
-START = re.compile(r"easy apply|apply now|^\s*apply( for this job| to this job| on company (site|website))?\s*$|i'm interested|(jetzt|hier|online) bewerben|^\s*bewerben\s*$", re.I)
+START = re.compile(r"easy apply|^\s*(continue|resume|finish)( your| my)? application\s*$|apply now|^\s*apply( for this job| to this job| on company (site|website))?\s*$|i'm interested|(jetzt|hier|online) bewerben|^\s*bewerben\s*$", re.I)
 
 def body(page):
     try: return page.inner_text("body", timeout=5000)
@@ -92,15 +92,17 @@ STEP = "[data-automation-id=progressBarActiveStep]"  # Workday: the title of a s
 CONTENT = "[data-automation-id^=formField], [data-automation-id=file-upload-drop-zone], [data-automation-id=pageFooterNextButton]:text-is('Submit')"
 def settle(page):
     """Wait until a step has finished drawing, so none of it is skipped."""
+    steady = 3
     if page.locator(STEP).count():
+        steady = 9; page.wait_for_timeout(1200)  # the step before it stays on the page for a moment
         try: page.locator(CONTENT).first.wait_for(state="attached", timeout=15000)
         except BrowserError: pass
     last, same = None, 0
-    for _ in range(20):
+    for _ in range(40):
         try: now = page.evaluate("() => [document.body.innerText.length, document.querySelectorAll('input,select,textarea,button').length].join()")
         except BrowserError: now = None
         same = same + 1 if now and now == last else 0; last = now
-        if same >= 3: return
+        if same >= steady: return
         page.wait_for_timeout(200)
 
 def walk(page, j, p, saved, docs, store):
