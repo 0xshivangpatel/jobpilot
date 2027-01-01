@@ -66,7 +66,8 @@ def check(j, p):
     title, desc, loc = j["title"], j["description"] or "", (j["location"] or "").lower()
     want = p["level"].lower()
     if off_topic(title, p): return None, "different role"
-    if re.search(r"\bsecurity\b", title, re.I) and len(desc) > 400 and not re.search(CYBER, title + " " + desc, re.I): return None, "not computer security"
+    # A title found only through a loose word may be about guards; one of the wished-for titles is taken at its word.
+    if off_topic(title, dict(p, also_titles=[])) and re.search(r"\bsecurity\b", title, re.I) and len(desc) > 400 and not re.search(CYBER, title + " " + desc, re.I): return None, "not computer security"
     for x in p.get("exclude") or []:  # a word in the title, or the theme of a posting that never mentions computer security
         if in_place(title.lower(), [x.lower()]) or len(re.findall(rf"\b{re.escape(x)}\b", desc, re.I)) > 1 and not re.search(CYBER, desc, re.I): return None, f"about {x}"
 

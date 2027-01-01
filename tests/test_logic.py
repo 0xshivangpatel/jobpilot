@@ -137,6 +137,7 @@ class Gaps(unittest.TestCase):
     def test_current_employee(self):
         from jobpilot import forms
         self.assertEqual(forms.employer_question("Are you a current employee of Acme Trials (if so, please apply through our internal site)?", dict(P, past_employers="Foo"), "Acme Trials"), "No")
+    def test_wished_title_with_an_empty_posting(self): self.assertIsNotNone(match.check(J("Security Analyst", "We are originals. " * 40), dict(P, roles=["Security Analyst"], also_titles=["security"]))[0])
     def test_pay_and_moving(self):
         from jobpilot import forms
         q = dict(P, current_salary="0", expected_salary="9 LPA", relocate="yes")
