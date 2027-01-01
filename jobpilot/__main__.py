@@ -9,10 +9,12 @@ HOME = {"linkedin": "https://www.linkedin.com/login", "naukri": "https://www.nau
         **{k: v["login"] for k, v in config.PLATFORMS["browser_sites"].items() if v.get("login")}}
 
 @contextmanager
-def browser():
-    """Ordinary Chrome with its own profile folder, so sign-ins last between runs."""
+def browser(visible=True):
+    """Ordinary Chrome with its own profile folder, so sign-ins last between runs.
+    Background runs use the same Chrome with its window placed off the screen."""
     with sync_playwright() as pw:
-        try: ctx = pw.chromium.launch_persistent_context(str(config.DATA / "browser"), channel="chrome", headless=bool(os.environ.get("JOBPILOT_HEADLESS")), no_viewport=True, args=["--start-maximized"])
+        try: ctx = pw.chromium.launch_persistent_context(str(config.DATA / "browser"), channel="chrome", headless=bool(os.environ.get("JOBPILOT_HEADLESS")), no_viewport=True,
+                args=["--start-maximized"] if visible else ["--window-position=-32000,-32000", "--window-size=1400,1000"])
         except BrowserError as e: raise SystemExit(f"Could not open Chrome. Is another jobpilot window still open?\n{str(e).splitlines()[0]}")
         ctx.jobpilot_pw = pw
         try: yield ctx
@@ -84,7 +86,7 @@ def attempt(page, j, p, store, docs):
 def run(p, store):
     for r in store.by_status("needs_you"):  # jobs that were only waiting for answers
         if r["reason"].startswith("questions") and not any(q["job_id"] == r["id"] for q in store.questions()): store.set(r["id"], status="queued", reason="")
-    with browser() as ctx:
+    with browser(visible=False) as ctx:
         find(p, store, ctx); pdf_browser, pdf = printer(ctx)
         try:
             for j in queue(p, store):
@@ -104,7 +106,8 @@ def run(p, store):
         text = f"{c['today']} sent today, {len(waiting)} waiting for your click, {c['needs_you']} need you."
         if store.questions(): text += f" {len(store.questions())} questions to answer."
         dashboard.notify("Job applications", text)
-        if waiting and "--no-send" not in sys.argv: send(p, store, ctx)
+    if waiting and "--no-send" not in sys.argv:  # someone is here: now open a window
+        with browser() as ctx: send(p, store, ctx)
 
 def send(p, store, ctx, batch=4):
     """Open filled-in applications in tabs. The user presses the site's own send button; we watch and record it."""
@@ -163,7 +166,7 @@ def main():
     p, store = config.profile(), Store()
     if cmd == "login": login(p)
     elif cmd == "find":
-        with browser() as ctx: find(p, store, ctx)
+        with browser(visible=False) as ctx: find(p, store, ctx)
         for j in queue(p, store)[:30]: print(f"  {dashboard.ago(j['posted']):>12}  {j['company']}: {j['title']} ({j['location'][:40]})")
     elif cmd == "run": run(p, store)
     elif cmd == "send":

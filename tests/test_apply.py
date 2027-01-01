@@ -41,5 +41,5 @@ class OneClick(Apply):
             page.evaluate("setTimeout(()=>go.click(),1500)"); real(page, j, store, text)
         app.watch = user; self.addCleanup(setattr, app, "watch", real)
         r = self.go([job("/easy", "linkedin")], modes={"linkedin": "auto"})  # even if the setting is changed
-        self.assertEqual(seen, dict(before=0, status="ready", phone="+910000000000", pay="800000")); self.assertEqual(r["linkedin:/easy"][0], "applied"); self.assertEqual(self.sent("/easy")["data"]["file"], "cv.pdf")
+        self.assertEqual(seen, dict(before=0, status="ready", phone="0000000000", pay="800000")); self.assertEqual(r["linkedin:/easy"][0], "applied"); self.assertEqual((self.sent("/easy")["data"]["file"], self.sent("/easy")["data"]["fo"]), ("cv.pdf", False))
 if __name__ == "__main__": unittest.main()

@@ -19,11 +19,11 @@ def obstacle(page):
         b = f.bounding_box()
         if f.is_visible() and b and b["width"] > 150 and b["height"] > 150 and b["y"] >= 0: return "the site wants a human check (CAPTCHA)"
     if re.search(r"verify (that )?you are (a )?human|checking your browser|security check", body(page)[:3000], re.I): return "the site wants a human check (CAPTCHA)"
-    if page.locator("input[type=password]:visible").count(): return "the site needs you to sign in or create an account"
+    if "accounts.google.com" in page.url or page.locator("input[type=password]:visible").count(): return "the site needs you to sign in or create an account"
     return None
 
 def root_of(page):
-    d = page.locator("[role=dialog]:visible")
+    d = page.locator("dialog[open]:visible,[role=dialog]:visible")
     for i in range(d.count()):
         if d.nth(i).locator("input,select,textarea,button").count() > 1 and not re.search("cookie", d.nth(i).inner_text()[:200], re.I): return d.nth(i)
     fs = page.locator("form:visible"); best, most = page.locator("body"), 1
@@ -95,7 +95,7 @@ def submit(page, j, store):
     return "unconfirmed", "sent, but the site showed no confirmation"
 
 BANNER = """(t)=>{document.getElementById('jobpilot')?.remove();const d=document.createElement('div');d.id='jobpilot';d.textContent=t;
-d.style.cssText='position:fixed;z-index:2147483647;left:50%;bottom:16px;transform:translateX(-50%);background:#123;color:#fff;font:15px sans-serif;padding:10px 18px;border-radius:8px;pointer-events:none';document.body.append(d)}"""
+d.style.cssText='position:fixed;z-index:2147483647;left:50%;bottom:16px;transform:translateX(-50%);background:#123;color:#fff;font:15px sans-serif;padding:10px 18px;border-radius:8px;pointer-events:none';(document.querySelector('dialog[open]')||document.body).append(d)}"""
 
 def highlight(page, text):
     b = button(root_of(page), SUBMIT)

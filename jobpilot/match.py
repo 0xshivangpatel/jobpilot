@@ -3,15 +3,16 @@ import re, time
 from . import config
 
 SENIOR = r"\b(senior|sr|staff|principal|lead|head|director|manager|vp|vice president|chief|architect|expert|leiter|leiterin|teamleiter|teamleitung|abteilungsleiter|distinguished|iii|iv|l[5-9]|(?:sde|engineer|developer) ?-?[3-9])\b"
-MID = r"\b(mid|mid-level|intermediate|medior|ii|l4|sde ?-?2|engineer ?-?2|developer ?-?2|specialist)\b"
-JUNIOR = r"\b(junior|jr|entry|entry-level|graduate|grad|fresher|trainee|berufseinsteiger|berufseinstieg|absolvent|absolventin|associate|apprentice|new grad|sde ?-?1|i)\b"
+MID = r"\b(mid|mid-level|intermediate|medior|ii|l[234]|level ?[23]|tier ?[23]|sde ?-?2|engineer ?-?2|developer ?-?2|specialist)\b"
+JUNIOR = r"\b(junior|jr|entry|entry-level|graduate|grad|fresher|trainee|berufseinsteiger|berufseinstieg|absolvent|absolventin|associate|apprentice|new grad|sde ?-?1|l1|level ?1|tier ?1|t1|i)\b"
 INTERN = r"\b(intern|internship|werkstudent|working student|praktikum|praktikant|praktikantin|werkstudentin|abschlussarbeit|ausbildung)\b"
 RANK = {"intern": 0, "junior": 1, "mid": 2, "senior": 3}
 MAX_YEARS = {"intern": 1, "junior": 2, "mid": 5, "senior": 99}
 STOP = {"and", "of", "the", "a", "in", "for", "junior", "jr", "senior", "intern", "entry", "level", "trainee"}
 SAME = {"developer": "engineer", "dev": "engineer", "programmer": "engineer", "sde": "software engineer", "frontend": "front end", "backend": "back end",
         "fullstack": "full stack", "ml": "machine learning", "ai": "artificial intelligence", "entwickler": "engineer", "softwareentwickler": "software engineer", "softwareentwicklerin": "software engineer",
-        "entwicklerin": "engineer", "ingenieur": "engineer", "ingenieurin": "engineer", "softwareingenieur": "software engineer", "webentwickler": "web engineer", "datenanalyst": "data analyst"}
+        "entwicklerin": "engineer", "ingenieur": "engineer", "ingenieurin": "engineer", "softwareingenieur": "software engineer", "webentwickler": "web engineer", "datenanalyst": "data analyst",
+        "cybersecurity": "cyber security", "infosec": "information security", "pentester": "penetration tester", "pentest": "penetration tester", "testing": "tester"}
 
 def words(s):
     out = []

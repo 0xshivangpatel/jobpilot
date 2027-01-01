@@ -96,9 +96,9 @@ def from_profile(label, p):
         (r"^(current )?(location|city)( city)?$|^where are you (currently )?(based|located)|^city of residence$|^(wohnort|stadt|ort)$", p["city"]),
         (r"^country( of residence)?$|^land$", p["country"]),
         (r"notice period|kündigungsfrist", p.get("notice_period")),
-        (r"(current|present) (annual )?(salary|ctc|compensation)", p.get("current_salary")),
-        (r"(expected|desired) (annual )?(salary|ctc|compensation)|(salary|compensation) expectation|gehaltsvorstellung|gehaltswunsch", p.get("expected_salary")),
-        (r"^(total |how many )?(years of )(total )?(work |professional |relevant )?experience( do you have)?$|^total (work )?experience( in years)?$", p.get("years_experience")),
+        (r"(current|present) (annual |yearly )?(salary|ctc|compensation)", p.get("current_salary")),
+        (r"(expected|desired) (annual |yearly )?(salary|ctc|compensation)|(salary|compensation) expectation|gehaltsvorstellung|gehaltswunsch", p.get("expected_salary")),
+        (r"^(total |how many )?(years of )(total )?(work |professional |relevant )?experience( do you have)?$|^total (work )?experience( in years)?$|^(please (select|enter) )?(your )?total years of (professional |work )?experience$", p.get("years_experience")),
         (r"sponsor", None if foreign else p.get("needs_sponsorship")),
         (r"(legally )?(authori[sz]ed|eligible|permitted|right) to work|work authori[sz]ation|arbeitserlaubnis", None if foreign else p.get("work_authorized")),
         (r"willing to relocate|open to relocat|umzugsbereit", p.get("relocate")),
@@ -108,7 +108,12 @@ def from_profile(label, p):
         (r"^(what is your )?gender( identity)?$|disclose your gender", p.get("gender")),
     ]
     for rx, val in rules:
-        if re.search(rx, l): return str(val).strip() if val not in (None, "") else None
+        if re.search(rx, l):
+            if val in (None, ""): return None
+            val = str(val).strip()
+            if "notice" in l and re.search(r"\b(in|number of) days\b", l):  # wants a bare number
+                n = re.search(r"\d+", val); return "0" if re.search(r"immediate", val, re.I) else n[0] if n and "day" in val.lower() else None
+            return val
     return None
 
 def pick(value, options):
@@ -149,11 +154,15 @@ def fill(page, root, j, p, saved, docs, store, step=""):
     def miss(f):
         q = clean_label(f["label"]) or f["name"] or "unlabelled question"
         missing.append(q); store.ask(q, f.get("options"), j["id"])
-    for f in root.evaluate(SCAN):
+    fields = root.evaluate(SCAN); split_phone = any(re.search(r"country code", f["label"], re.I) for f in fields)
+    # Without a tailored resume, keep the one the site already has on file: it may be newer.
+    on_file = docs["resume"] == p.get("resume_file") and any(f["kind"] == "radio" and f["filled"] and re.search(r"\.(pdf|docx?)\b|\bPDF", f["label"] + " ".join(f["options"])) for f in fields)
+    for f in fields:
         el = page.locator(f'[data-jp="{f["id"]}"]').first; label = clean_label(f["label"])
         if f["kind"] == "file":
             is_letter = re.search(r"cover|anschreiben|motivation", f["label"], re.I); is_cv = re.search(r"resume|résumé|\bcv\b|lebenslauf", f["label"], re.I)
             path = docs["letter"] if is_letter and not (is_cv and not docs["letter"]) else docs["resume"] if is_cv else ""
+            if path and path == docs["resume"] and on_file: continue
             if path: el.set_input_files(path); used[label[:80]] = path; page.wait_for_timeout(1200)
             elif f["required"] and not f["filled"]: miss(f)
             continue
@@ -170,6 +179,8 @@ def fill(page, root, j, p, saved, docs, store, step=""):
             page.keyboard.press("Escape")
             if f["required"]: miss(f)
             continue
+        if f["kind"] == "check" and f["filled"] and not f["required"] and re.search(r"^follow\b", label, re.I):  # ticked in advance by LinkedIn
+            page.locator(f'[data-jp="{f["id"]}"]').evaluate("e=>e.click()"); continue
         # Sites remember old answers. Keep them, except contact details and anything the user saved.
         known = norm(label) in saved or from_profile(label, p) is not None
         if f["filled"] and not known: used[label] = ["(already filled by the site)", "site"]; continue
@@ -181,6 +192,10 @@ def fill(page, root, j, p, saved, docs, store, step=""):
             m = re.fullmatch(r"\D{0,4}([\d,]+(?:\.\d+)?)\D{0,12}", a)
             if not m: miss(f); continue
             a = m[1].replace(",", "")
+        if norm(p["phone"]).replace(" ", "") == norm(a).replace(" ", "") and f["kind"] in ("text", "number"):
+            digits = re.sub(r"\D", "", a)
+            if f["filled"] and re.sub(r"\D", "", el.input_value())[-8:] == digits[-8:]: used[label] = ["(already filled by the site)", "site"]; continue
+            if split_phone: a = digits[-10:] if p["country"].lower() in ("india", "united states", "canada") else re.sub(r"^\+\d{2}\s*", "", p["phone"])
         if f["kind"] in ("text", "number", "date"):
             if el.input_value() != a: el.fill(a)
             # LinkedIn-style type-ahead on a plain input

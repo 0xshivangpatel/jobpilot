@@ -1,5 +1,5 @@
 """Settings, the setup questions, and resume import."""
-import json, os, re, zipfile
+import json, os, re, unicodedata, zipfile
 from pathlib import Path
 import yaml
 
@@ -61,7 +61,8 @@ def read_document(path):
     path = Path(path.strip().strip('"'))
     if path.suffix.lower() == ".pdf":
         from pypdf import PdfReader
-        return "\n".join(pg.extract_text() or "" for pg in PdfReader(path).pages)
+        # NFKC splits joined letters, so "certi\ufb01ed" becomes "certified"
+        return unicodedata.normalize("NFKC", "\n".join(pg.extract_text() or "" for pg in PdfReader(path).pages))
     if path.suffix.lower() == ".docx":
         xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf8")
         import html

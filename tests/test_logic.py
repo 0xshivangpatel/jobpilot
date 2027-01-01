@@ -7,8 +7,8 @@ class Match(unittest.TestCase):
     def ok(self, *a, **k): self.assertIsNotNone(match.check(J(*a, **k), P)[0], match.check(J(*a, **k), P))
     def no(self, *a, **k): self.assertIsNone(match.check(J(*a, **k), P)[0], (a, k))
     def test_level(self):
-        for t in ("Software Engineer", "Junior Software Developer", "SDE-1", "Associate Software Engineer", "Software Engineer I"): self.ok(t)
-        for t in ("Senior Software Engineer", "Software Engineer II", "Software Development Engineer 2", "Staff Software Engineer", "Lead Software Engineer", "SDE 3", "Software Engineer Intern", "Medior Software Engineer"): self.no(t)
+        for t in ("Software Engineer", "Junior Software Developer", "SDE-1", "Associate Software Engineer", "Software Engineer I", "Software Engineer L1"): self.ok(t)
+        for t in ("Senior Software Engineer", "Software Engineer II", "Software Development Engineer 2", "Staff Software Engineer", "Lead Software Engineer", "SDE 3", "Software Engineer L2", "Software Engineer Intern", "Medior Software Engineer"): self.no(t)
     def test_years(self):
         self.ok(desc="0-2 years of experience"); self.no(desc="5+ years of experience in Java"); self.ok(desc="We were founded 12 years ago.")
     def test_place(self):
@@ -36,6 +36,8 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.a("First Name *"), "Asha"); self.assertEqual(self.a("Work authorization in India", options=["Yes", "No"]), "Yes")
     def test_never_guesses(self):
         for q in ("Are you authorized to work in the US?", "Will you need sponsorship in Germany?", "What is your gender?", "Have you been convicted of a crime?", "Years of experience with Kubernetes", "Referrer full name", "Do you consent to background verification?", "Current CTC"): self.assertIsNone(self.a(q, options=None), q)
+    def test_number_wording(self):
+        self.assertEqual(self.a("Please enter your notice period in days"), "30"); self.assertEqual(self.a("Expected yearly salary (CTC) in INR, as a full amount"), "800000"); self.assertEqual(self.a("Please select your total years of professional experience:"), "1")
     def test_employer_lists(self):
         ask = lambda q, **k: forms.resolve(dict(label=q, kind="radio", options=["Yes", "No"], required=True), J(), dict(P, **k), {}, "")[0]
         q = "Have you previously been employed by Acme in any capacity?"

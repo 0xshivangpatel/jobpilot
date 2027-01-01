@@ -28,12 +28,14 @@ Run these in the project folder. On Mac and Linux use `./jobpilot.sh` in place o
 | `.\jobpilot setup` / `login` | Change your answers, or sign in again |
 | `.\jobpilot schedule 6` | Run every 6 hours (Windows) |
 
+Searching and applying to company sites happen in the background. A window opens only for sign-in and for applications that need your click. Scheduled runs never open one; they need the computer to be on and you to be signed in to Windows.
+
 ## Where it looks
 
 | Source | Countries | Finds jobs | Applies |
 |---|---|---|---|
 | Greenhouse, Lever, Ashby company boards | All | Yes | Automatically |
-| LinkedIn | All | After sign-in; not yet tested on a live account | You press send |
+| LinkedIn | All | After sign-in | You press send. Many jobs lead to a company's own site instead |
 | Naukri | India | Yes | You press send |
 | XING, Arbeitsagentur, Jobware, Berlin Startup Jobs, Arbeitnow | Germany | Yes | You press send, or finish on the company's site |
 | Personio company boards | Mostly Germany | Yes | You press send |
