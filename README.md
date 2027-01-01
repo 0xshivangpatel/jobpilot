@@ -4,6 +4,8 @@ Finds fresh jobs, tailors your resume and cover letter, applies on company sites
 
 ## Start
 
+**New here? Follow [SETUP.md](SETUP.md)**: every program to install, and how to make the Telegram bot and the Bitwarden account, step by step. In short:
+
 You need [Google Chrome](https://www.google.com/chrome/) and [Python 3.11+](https://www.python.org/downloads/). For tailored documents you also need [Claude Code](https://claude.com/claude-code), signed in with `claude auth login`. Without it, your original resume is used.
 
 ```
@@ -35,7 +37,7 @@ Searching and applying to company sites happen in the background. A window opens
 
 ## While you are away
 
-`phone` walks you through making your own Telegram bot. After that, each LinkedIn-style application arrives as a message with the job, the answers and the letter. Tap **Send application** or **Skip**. Nothing goes out without your tap, and if the form has changed since you approved it, it asks again. Questions it cannot answer are kept for `jobpilot answer`, or for the checklist Claude gives you; set `phone_questions: yes` to get them on Telegram as well. A tap sends the application even in practice mode.
+`phone` connects your own Telegram bot ([how to make one](SETUP.md#5-approve-from-your-phone-telegram)). After that, each LinkedIn-style application arrives as a message with the job, the answers and the letter. Tap **Send application** or **Skip**. Nothing goes out without your tap, and if the form has changed since you approved it, it asks again. Questions it cannot answer are kept for `jobpilot answer`, or for the checklist Claude gives you; set `phone_questions: yes` to get them on Telegram as well. A tap sends the application even in practice mode.
 
 `schedule` keeps it running with no window while the computer is on and you are signed in to Windows. It never keeps the computer awake: after sleep or a new sign-in it picks up where it left off within about 5 minutes. The messages pass through Telegram, so Telegram can see them, including answers such as salary.
 
@@ -43,10 +45,9 @@ Searching and applying to company sites happen in the background. A window opens
 
 Many employers (anything on Workday, for example) want an account first. If you allow it in setup, Jobpilot makes one with a random password from your own Bitwarden or Vaultwarden, and signs in with it next time.
 
-1. `npm install -g @bitwarden/cli`
-2. `.\jobpilot vault` and sign in. Bitwarden asks for your master password itself; Jobpilot never sees it.
+[Set it up here](SETUP.md#6-accounts-on-employer-sites-bitwarden). Bitwarden asks for your master password itself; Jobpilot never sees it.
 
-It looks only at entries in the vault folder "Jobpilot" and never writes a password anywhere else. What it does keep is the unlocked session, encrypted for your Windows account, so that it works while you are away. That session can open the whole vault, so a separate Bitwarden account just for job sites is the safer choice. `bw lock` ends the session.
+It looks only at entries in the vault folder "Jobpilot" and never writes a password anywhere else. What it does keep is the unlocked session, encrypted for your Windows account (on Mac and Linux, in a file only your user can read), so that it works while you are away. That session can open the whole vault, so a separate Bitwarden account just for job sites is the safer choice. `bw lock` ends the session.
 
 You still do CAPTCHAs and email confirmations. It never makes or uses Google, Microsoft, LinkedIn or other general accounts.
 
@@ -95,7 +96,7 @@ India, Germany, the US, the UK and Canada have local settings. Other countries u
 
 ## What it will not do
 
-- **Make things up.** Resume items are reordered, never rewritten. Letters and drafted answers containing a number found nowhere in your documents are thrown away. Still read what it sends: that check cannot catch every mistake.
+- **Make things up.** Resume lines are reworded only from what your resume says, and checked as described above. Letters and drafted answers containing a number found nowhere in your documents are thrown away. Still read what it sends: the checks cannot catch every mistake.
 - **Guess personal or legal answers.** It asks you once and remembers.
 - **Get past CAPTCHAs, blocks or sign-in pages**, or read your passwords. Those jobs go to "Needs you".
 - **Apply twice.** An application is recorded before the button is pressed, so a crash cannot repeat it.

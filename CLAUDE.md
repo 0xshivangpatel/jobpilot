@@ -2,6 +2,15 @@
 
 Jobpilot finds jobs, tailors documents, fills in applications and asks for one tap to send. People who use it want it **end to end and hands off**: do what you can yourself and come back only for what needs them.
 
+## Setting up a new user
+
+If there is no `data/profile.yaml`, walk them through [SETUP.md](SETUP.md), one step at a time.
+
+- Check what is installed first (Chrome, Python, Git, Claude Code, Node.js, `bw`), then offer to install what is missing.
+- Ask whether they want Telegram and Bitwarden. Both are optional.
+- Creating the Telegram bot, the Bitwarden account and every sign-in is theirs to do. Give them the exact command, and have them paste the token or master password into their own terminal, never into the chat.
+- Collect the setup answers as the checklist below.
+
 ## Do without being asked
 
 - After a run, read `data/away.log` and the job statuses, and fix what broke.
