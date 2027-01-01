@@ -3,7 +3,7 @@ import json, os, threading, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tests.test_apply import Apply, job, site
 from jobpilot import __main__ as app, config, phone
-OUT, IN = [], []
+OUT, IN, BUSY = [], [], []
 class T(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
@@ -11,6 +11,7 @@ class T(BaseHTTPRequestHandler):
         if m == "getMe": r = {"username": "practice_bot"}
         if m == "sendMessage": OUT.append(b); r = {"message_id": len(OUT)}
         if m == "getUpdates": r = [u for u in IN if u["update_id"] >= b["offset"]]
+        if m == "getUpdates" and BUSY: BUSY.pop(); self.send_response(409); self.send_header("Content-Length", "0"); self.end_headers(); return
         d = json.dumps({"ok": True, "result": r}).encode(); self.send_response(200); self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d)
 S = ThreadingHTTPServer(("127.0.0.1", 0), T); threading.Thread(target=S.serve_forever, daemon=True).start()
 phone.API = f"http://127.0.0.1:{S.server_port}"
@@ -45,4 +46,7 @@ class PhoneMore(Phone):
         tap(q, 2); listen(self.store); app.run(self.p, self.store); self.assertEqual(self.store.get("lever:/gh-question")["status"], "applied"); self.assertEqual(self.sent("/gh-question")["combo"][-1], "No")
     def test_pairing_needs_the_code(self):
         (config.DATA / "phone.yaml").write_text(""); came(message=dict(text="hello", chat=dict(id=5, type="private"))); phone.pair(ask=lambda _: "t", tries=1); self.assertFalse(phone.ready())
+    def test_pairing_survives_a_busy_bot(self):
+        (config.DATA / "phone.yaml").write_text(""); BUSY.append(1); real = phone.secrets.randbelow; self.addCleanup(setattr, phone.secrets, "randbelow", real); phone.secrets.randbelow = lambda n: 123456
+        came(message=dict(text="123456", chat=dict(id=5, type="private"))); self.assertTrue(phone.pair(ask=lambda _: "t", tries=2, pause=0)); self.assertEqual(phone.settings()["chat"], 5)
 if __name__ == "__main__": unittest.main()

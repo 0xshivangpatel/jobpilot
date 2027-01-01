@@ -39,8 +39,9 @@ def unlock():
     bw = program(); state = json.loads(subprocess.run([bw, "status"], capture_output=True, text=True).stdout or "{}")
     if state.get("status") == "unauthenticated":
         subprocess.run([bw, "config", "server", server()], check=True, stdout=subprocess.DEVNULL)  # always set, so a wrong address from before is replaced
-        if subprocess.run([bw, "login"]).returncode: return print("Sign-in did not work.")
-    r = subprocess.run([bw, "unlock", "--raw"], stdout=subprocess.PIPE)
+        r = subprocess.run([bw, "login", "--raw"], stdout=subprocess.PIPE)  # also unlocks; --raw so the session key is not shown
+        if r.returncode: return print("Sign-in did not work.")
+    else: r = subprocess.run([bw, "unlock", "--raw"], stdout=subprocess.PIPE)
     if r.returncode or not r.stdout.strip(): return print("The vault was not unlocked.")
     f = config.DATA / "vault.bin"; f.write_bytes(protect(r.stdout.strip()))
     if sys.platform != "win32": f.chmod(0o600)

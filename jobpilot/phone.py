@@ -22,20 +22,24 @@ def say(text, buttons=None, reply=False):
     elif reply: body["reply_markup"] = {"force_reply": True}
     return call("sendMessage", **body)["message_id"]
 
-def pair(ask=getpass.getpass, tries=60):
+def pair(ask=getpass.getpass, tries=60, pause=5):
     print("1. In Telegram, open @BotFather and send /newbot. It gives you a token.\n2. Paste the token here. It stays in the data folder on this computer and is not shown.")
     token = ask("Token: ").strip()
     try: me = call("getMe", token)
     except Offline: return print("Telegram did not accept that token.")
-    code = f"{secrets.randbelow(10**6):06}"; offset = 0
+    code = f"{secrets.randbelow(10**6):06}"; offset, busy = 0, False
     print(f"3. Open @{me['username']} in Telegram and send it this code: {code}")
     for _ in range(tries):
-        for u in call("getUpdates", token, wait=10, offset=offset, timeout=10):
+        try: updates = call("getUpdates", token, wait=10, offset=offset, timeout=10)
+        except Offline as e:
+            if "409" in str(e) and not busy: print("Another program is listening to this bot. Close any other Jobpilot phone window. Still trying..."); busy = True
+            time.sleep(pause); continue
+        for u in updates:
             offset = u["update_id"] + 1; m = u.get("message") or {}
             if (m.get("text") or "").strip() == code and m["chat"]["type"] == "private":
                 config.save("phone.yaml", dict(token=token, chat=m["chat"]["id"], offset=offset))
                 say("Connected. I will send applications here for you to approve."); print("Connected."); return True
-    print("No code arrived. Run this again to retry.")
+    print("The bot is still in use by another program. Make a new bot just for Jobpilot with /newbot, then run this again." if busy else "No code arrived. Run this again to retry.")
 
 def table(store): store.db.execute("CREATE TABLE IF NOT EXISTS phone(key TEXT PRIMARY KEY, kind TEXT, ref TEXT, msg INTEGER, data TEXT, state TEXT)"); return store.db
 def remember(store, kind, ref, msg, data, key): table(store).execute("INSERT INTO phone VALUES(?,?,?,?,?,'open')", (key, kind, ref, msg, json.dumps(data))); store.db.commit()
