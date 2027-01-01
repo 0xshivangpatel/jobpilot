@@ -44,7 +44,7 @@ def button(root, rx):
     # Real buttons first: progress bars also draw their step names as "buttons".
     return next((x for x in found if x.evaluate("e => /^(BUTTON|INPUT)$/.test(e.tagName)")), found[0] if found else None)
 
-DECLINE = re.compile(r"^\s*(reject( all)?( cookies)?|decline( all)?( cookies)?|refuse( all)?|(only|use|accept)? ?(strictly )?necessary( cookies)?( only)?|alle ablehnen|ablehnen|nur notwendige.*)\s*$", re.I)
+DECLINE = re.compile(r"^\s*(?:click to )?(reject( all)?( cookies)?|decline( all)?( cookies)?|refuse( all)?|(only|use|accept)? ?(strictly )?necessary( cookies)?( only)?|alle ablehnen|ablehnen|nur notwendige.*)\s*$", re.I)
 MANUAL = re.compile(r"^\s*(apply manually|manually apply|manuell bewerben)\s*$", re.I)
 
 def press(b):
@@ -90,6 +90,7 @@ def open_form(page, url):
 
 STEP = "[data-automation-id=progressBarActiveStep]"  # Workday: the title of a step shows seconds before its questions
 CONTENT = "[data-automation-id^=formField], [data-automation-id=file-upload-drop-zone], [data-automation-id=pageFooterNextButton]:text-is('Submit')"
+CODE = r"verification code|one.?time (code|password|passcode)|\botp\b|security code"
 def settle(page):
     """Wait until a step has finished drawing, so none of it is skipped."""
     steady = 3
@@ -112,6 +113,10 @@ def walk(page, j, p, saved, docs, store):
     if note: return page, used, note, []
     entered = sent_cv = again = False
     for _ in range(15):
+        no = button(page.locator("body"), DECLINE)  # a cookie notice may arrive late and cover the buttons
+        if no and re.search("cookie", body(page), re.I):
+            try: no.click(timeout=4000); page.wait_for_timeout(600)
+            except BrowserError: pass
         why = obstacle(page)
         if why == ACCOUNT and entered: why = f"signed up, but still not signed in. Open any email from {j['company']} and confirm your address"
         elif why == ACCOUNT and not entered:
@@ -131,6 +136,9 @@ def walk(page, j, p, saved, docs, store):
         settle(page); root = root_of(page)
         got, missing = forms.fill(page, root, j, p, saved, docs, store)
         used.update(got)
+        if any(re.search(CODE, m, re.I) for m in missing):  # a one-time code is the person's own to enter
+            for m in missing: store.answered(m)
+            return page, used, "the site emailed you a one-time code, which only you should enter", []
         if missing: return page, used, "questions to answer", missing
         for _ in range(20):  # the page may be busy reading the resume
             root = root_of(page)
@@ -140,6 +148,7 @@ def walk(page, j, p, saved, docs, store):
             mine = docs["resume"] and docs["resume"] != p.get("resume_file")  # made for this job: never send without it
             return page, used, "the resume made for this job could not be attached" if mine and docs["resume"] not in used.values() else None, []
         nxt = button(root, NEXT)
+        if not nxt and not used and "naukri.com" in page.url and page.get_by_role("link", name=re.compile(r"^\s*login\s*$", re.I)).count(): return page, used, "sign in to Naukri first. Run: jobpilot login", []
         if not nxt: return page, used, "could not find the application form" if not used else "could not find the next button", []
         state = root.inner_text()
         if state == last and again: return page, used, "the form did not accept an answer", []

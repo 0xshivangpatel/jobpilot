@@ -95,11 +95,20 @@ def listen(store, send_job=None, wait=25):
         finally: s["offset"] = u["update_id"] + 1; config.save("phone.yaml", s)  # after it is written down; seeing it twice does nothing
     if send_job: send_all(store, send_job)
 
+_failed = {}
 def send_all(store, send_job):
     """Send everything approved so far. send_job(job id, approved answers) returns a sentence for the person."""
     for row in approved(store):
         close(store, row["key"])  # first, so a crash can never send twice; the job is then offered again
-        label(row, "Sending..."); text = send_job(row["ref"], json.loads(row["data"]))
+        label(row, "Sending..."); 
+        try: text = send_job(row["ref"], json.loads(row["data"]))
+        except (Exception, SystemExit) as e:
+            # Stopped before the send button was pressed: keep the approval and try again, three times at most.
+            j = store.get(row["ref"]); _failed[row["key"]] = _failed.get(row["key"], 0) + 1
+            if j["status"] == "ready" and _failed[row["key"]] < 3:
+                table(store).execute("UPDATE phone SET state='approved' WHERE key=?", (row["key"],)); store.db.commit(); label(row, "Approved, sending soon"); raise
+            if j["status"] == "ready": store.set(row["ref"], status="queued", reason="")
+            text = f"Not sent: {str(e).splitlines()[0][:150] if str(e) else type(e).__name__}. " + ("I will offer it again." if j["status"] == "ready" else "Please check it by hand.")
         label(row, "Sent" if text.startswith("Sent") else "Not sent, see below"); quietly(say, text)
 
 def handle(store, s, u):

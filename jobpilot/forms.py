@@ -124,6 +124,7 @@ def from_profile(label, p):
         (r"(legally )?(authori[sz]ed|eligible|permitted|right) to work|work authori[sz]ation|arbeitserlaubnis", None if foreign else p.get("work_authorized")),
         (r"\b(start|join) (immediately|right away)\b|immediate joiner", "yes" if re.match(r"immediate", str(p.get("notice_period") or ""), re.I) else None),
         (r"(willing|comfortable|ready|able|open|okay|ok)\b.*\b(night|rotational|24 ?x ?7|weekends?|shifts?)\b", p.get("shifts_ok")),
+        (r"\bcomfortable commuting\b", p.get("onsite_ok")),
         (r"(willing|comfortable|ready|able|open|okay|ok)\b.*\b(from (the |our )?(\w+ )?office|on ?site|in office|wfo)\b", p.get("onsite_ok")),
         (r"(willing|ready|able|comfortable) to relocate|open to relocat|umzugsbereit", p.get("relocate")),
         (r"^(current|present|most recent)( or (last|previous))? (company|employer|organi[sz]ation)( name)?$", p.get("current_company")),

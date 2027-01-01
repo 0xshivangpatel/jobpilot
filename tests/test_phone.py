@@ -47,6 +47,15 @@ class PhoneMore(Phone):
         self.assertEqual((site.SENT, len(phone.approved(self.store)), EDITS[-1]), ([], 1, "Approved, sending soon")); self.assertIn("Got it", SAID[-1]); app.recover(self.store)
         tap(o, 0); phone.listen(self.store, wait=0); self.assertIn("waiting its turn", SAID[-1]); self.assertEqual(self.store.get("linkedin:/easy")["status"], "ready")
         app.send_waiting(self.store); app.send_waiting(self.store); self.assertEqual((len(site.SENT), EDITS[-1]), (1, "Sent")); tap(o, 0); phone.listen(self.store, wait=0); self.assertEqual(SAID[-1], "Already sent.")
+    def test_browser_trouble_keeps_the_approval(self):
+        self.start("/easy"); tap(self.offers()[0], 0); phone.listen(self.store, wait=0); tries = []
+        def broken(*a): tries.append(1); raise SystemExit("Could not open Chrome")
+        for _ in range(2):
+            with self.assertRaises(SystemExit): phone.send_all(self.store, broken)
+        self.assertEqual((len(phone.approved(self.store)), site.SENT), (1, [])); phone.send_all(self.store, broken); phone.send_all(self.store, broken)
+        self.assertEqual((len(tries), self.store.get("linkedin:/easy")["status"]), (3, "queued")); self.assertIn("offer it again", OUT[-1]["text"])
+class PhoneLost(Phone):
+    test_send_only_after_tap = test_changed_form_is_not_sent = None
     def test_lost_connection_does_not_lose_the_tap(self):
         self.start("/easy"); tap(self.offers()[0], 0); DOWN.update(("sendMessage", "answerCallbackQuery", "editMessageReplyMarkup")); listen(self.store); self.assertEqual(len(site.SENT), 1)
 class PhoneRest(Phone):
