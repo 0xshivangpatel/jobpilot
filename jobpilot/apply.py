@@ -30,7 +30,8 @@ def obstacle(page):
 def root_of(page):
     d = page.locator("dialog[open]:visible,[role=dialog]:visible")
     for i in range(d.count()):
-        if d.nth(i).locator("input,select,textarea,button").count() > 1 and not re.search("cookie", d.nth(i).inner_text()[:200], re.I): return d.nth(i)
+        x = d.nth(i); chat = x.locator("input:visible,select:visible,textarea:visible").count() < 2 and not button(x, NEXT) and not button(x, SUBMIT)
+        if x.locator("input,select,textarea,button").count() > 1 and not chat and not re.search("cookie", d.nth(i).inner_text()[:200], re.I): return d.nth(i)
     fs = page.locator("form:visible"); best, most = page.locator("body"), 1
     for i in range(fs.count()):
         n = fs.nth(i).locator("input:not([type=hidden]),select,textarea").count()
@@ -43,6 +44,13 @@ def button(root, rx):
 
 DECLINE = re.compile(r"^\s*(reject( all)?( cookies)?|decline( all)?( cookies)?|refuse( all)?|(only|use|accept)? ?(strictly )?necessary( cookies)?( only)?|alle ablehnen|ablehnen|nur notwendige.*)\s*$", re.I)
 MANUAL = re.compile(r"^\s*(apply manually|manually apply|manuell bewerben)\s*$", re.I)
+
+def press(b):
+    """A chat window or banner may lie over the Apply button."""
+    try: b.click(timeout=5000)
+    except Exception as e:
+        if "Timeout" not in str(e): raise
+        b.evaluate("e => e.click()")
 
 def has_form(page):
     r = root_of(page)
@@ -73,7 +81,7 @@ def open_form(page, url):
         if not pick:
             if waits == 4: return page, None
             waits += 1; page.wait_for_timeout(3000); continue  # still loading
-        before = len(page.context.pages); pick.click(timeout=8000); page.wait_for_timeout(3500)
+        before = len(page.context.pages); press(pick); page.wait_for_timeout(3500)
         if len(page.context.pages) > before:
             page = page.context.pages[-1]; page.wait_for_load_state("domcontentloaded"); page.wait_for_timeout(2500)
     return page, None
@@ -83,10 +91,11 @@ def walk(page, j, p, saved, docs, store):
     used, last = {}, None
     page, note = open_form(page, j["apply_url"])
     if note: return page, used, note, []
-    entered = False
+    entered = sent_cv = again = False
     for _ in range(15):
         why = obstacle(page)
-        if why == ACCOUNT and not entered:
+        if why == ACCOUNT and entered: why = f"signed up, but still not signed in. Open any email from {j['company']} and confirm your address"
+        elif why == ACCOUNT and not entered:
             from . import accounts
             entered = True; why = accounts.enter(page, j, p, store)
             if not why:
@@ -94,17 +103,32 @@ def walk(page, j, p, saved, docs, store):
                 if not has_form(page): page, note = open_form(page, page.url)
                 continue
         if why: return page, used, why, []
+        if not sent_cv and docs["resume"]:  # some sites keep "Upload CV" outside the form and fill fields from it
+            for f in page.locator("input[type=file]").all():
+                near = f.evaluate("e => (e.parentElement.innerText || '').trim()")
+                if re.fullmatch(r"(upload|attach|add|select)( your)? (cv|resume|résumé)|lebenslauf hochladen", near, re.I) and not f.evaluate("e => e.files.length"):
+                    f.set_input_files(docs["resume"]); used[near] = docs["resume"]; page.wait_for_timeout(7000); break
+            sent_cv = True
         root = root_of(page)
         got, missing = forms.fill(page, root, j, p, saved, docs, store)
         used.update(got)
         if missing: return page, used, "questions to answer", missing
-        root = root_of(page)
+        for _ in range(20):  # the page may be busy reading the resume
+            root = root_of(page)
+            if button(root, SUBMIT) or button(root, NEXT): break
+            page.wait_for_timeout(1000)
         if button(root, SUBMIT): return page, used, None, []
         nxt = button(root, NEXT)
         if not nxt: return page, used, "could not find the application form" if not used else "could not find the next button", []
         state = root.inner_text()
-        if state == last: return page, used, "the form did not accept an answer", []
+        if state == last and again: return page, used, "the form did not accept an answer", []
+        again = state == last  # some pages ignore the first click
         last = state; nxt.click(); page.wait_for_timeout(1500)
+        for _ in range(10):  # a slow site may still be saving this step
+            try:
+                if root_of(page).inner_text(timeout=3000) != state: break
+            except Exception: pass
+            page.wait_for_timeout(1000)
     return page, used, "the form has too many steps", []
 
 def thanks(page): return len(re.findall(THANKS, body(page), re.I))

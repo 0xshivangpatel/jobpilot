@@ -10,27 +10,45 @@ VERIFY = r"verify your (e-?mail|account)|verification (e-?mail|link|code)|check 
 GENERAL = ("google.com", "linkedin.com", "microsoftonline.com", "live.com", "apple.com", "facebook.com", "github.com", "indeed.com", "naukri.com", "xing.com")
 
 def control(page, rx):
+    """The last match: the first is often a link in the page header that opens something else."""
     for role in ("button", "link", "tab"):
         b = page.get_by_role(role, name=rx)
-        for i in range(b.count()):
+        for i in reversed(range(b.count())):
             if b.nth(i).is_visible() and b.nth(i).is_enabled(): return b.nth(i)
     return None
 
 def passwords(page): return page.locator("input[type=password]:visible")
-def own_form(page):
-    f = page.locator("form:visible", has=page.locator("input[type=password]")); return f.first if f.count() else page.locator("body")
 
-def type_login(page, email, password):
-    root = own_form(page)
-    for f in root.evaluate(forms.SCAN):
-        if f["kind"] == "text" and re.search(r"e-?mail|user ?name|login", f["label"] + f["name"], re.I): page.locator(f'[data-jp="{f["id"]}"]').fill(email)
-    for i in range(passwords(page).count()): passwords(page).nth(i).fill(password)
-    return root
+# The smallest box around a password field, not covered by anything, that also holds the button we need.
+FORM = r"""([rx, most]) => {
+  const re = new RegExp(rx, 'i'), name = b => (b.getAttribute('aria-label') || b.innerText || b.value || '').trim();
+  document.querySelectorAll('[data-jpf]').forEach(e => e.removeAttribute('data-jpf'));
+  for (const e of document.querySelectorAll('input[type=password]')) {
+    if (!e.offsetParent && !e.getClientRects().length) continue;
+    e.scrollIntoView({block: 'center'}); const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!top || !(top === e || e.contains(top) || top.contains(e) && top.contains(e.closest('form,div')))) continue;
+    for (let n = e.parentElement; n && n !== document.documentElement; n = n.parentElement) {
+      if ([...n.querySelectorAll('input[type=password]')].filter(x => x.getClientRects().length).length > most) break;
+      if ([...n.querySelectorAll('button,[role=button],input[type=submit]')].some(b => b.getClientRects().length && re.test(name(b)))) { n.setAttribute('data-jpf', '1'); return true; }
+    }
+  }
+  return false; }"""
+
+def login_form(page, rx, most):
+    return page.locator("[data-jpf]").first if page.evaluate(FORM, [rx.pattern, most]) else None
+
+def type_login(root, email, password):
+    boxes = root.locator("input:visible")
+    for i in range(boxes.count()):
+        b = boxes.nth(i)
+        kind, about = b.evaluate("e => [e.type, [e.type, e.name, e.id, e.autocomplete, e.placeholder, e.getAttribute('aria-label'), e.dataset.automationId, ...[...(e.labels || [])].map(l => l.innerText)].join(' ')]")
+        if kind == "password": b.fill(password)
+        elif kind in ("text", "email") and re.search(r"e-?mail|user ?name|login", about, re.I) and not re.search("robot", about, re.I): b.fill(email)
 
 def press(page, root, rx):
-    b = apply.button(root, rx) or control(page, rx)
+    b = root.get_by_role("button", name=rx); b = [b.nth(i) for i in range(b.count()) if b.nth(i).is_visible()]
     if not b: return False
-    b.click(); page.wait_for_timeout(5000); return True
+    apply.press(b[-1]); page.wait_for_timeout(5000); return True
 
 def enter(page, j, p, store):
     """Returns None once signed in, otherwise the reason it needs the person."""
@@ -42,12 +60,13 @@ def enter(page, j, p, store):
 
 def sign_up(page, j, p, store, host):
     if p.get("accept_terms", "").lower() != "yes": return "the site needs an account, and setup does not allow accepting its terms"
-    if passwords(page).count() < 2 and not apply.button(own_form(page), CREATE):
+    root = login_form(page, CREATE, 2)
+    if passwords(page).count() < 2 or not root:
         b = control(page, CREATE)
         if not b: return "could not find where to create an account"
         b.click(); page.wait_for_timeout(3000)
-    if not passwords(page).count() or not (passwords(page).count() > 1 or apply.button(own_form(page), CREATE)): return "could not find the sign-up form"
-    root = own_form(page)
+        root = login_form(page, CREATE, 2)
+    if not root: return "could not find the sign-up form"
     for f in root.evaluate(forms.SCAN):  # required terms, never marketing
         if f["kind"] == "check" and not f["filled"] and re.search(r"terms|privacy|agree|consent|conditions|datenschutz|nutzungsbedingungen", f["label"], re.I) \
            and not re.search(r"marketing|newsletter|job alert|sms|whatsapp|promotion|talent (community|network|pool)", f["label"], re.I): forms.tick(page, f["id"])
@@ -55,17 +74,21 @@ def sign_up(page, j, p, store, host):
     _, missing = forms.fill(page, root, j, p, {}, dict(resume="", letter="", text=""), store, ignore=boxes)
     if missing: return "the sign-up form asks: " + "; ".join(missing)[:200]
     password = vault.new(host, p["email"], j["company"])
-    if not press(page, type_login(page, p["email"], password), CREATE): return "could not find the create account button"
+    type_login(root, p["email"], password)
+    if not press(page, root, CREATE): return "could not find the create account button"
     why = after(page, host, "account created, ")
     return sign_in(page, p, password, host) if not why and passwords(page).count() else why
 
 def sign_in(page, p, password, host):
-    if passwords(page).count() > 1 or not passwords(page).count():
+    root = login_form(page, SIGN_IN, 1)
+    if not root:
         b = control(page, SIGN_IN)
         if not b: return "could not find where to sign in"
         b.click(); page.wait_for_timeout(3000)
-    if not passwords(page).count(): return "could not find the sign-in form"
-    if not press(page, type_login(page, p["email"], password), SIGN_IN): return "could not find the sign-in button"
+        root = login_form(page, SIGN_IN, 1)
+    if not root: return "could not find the sign-in form"
+    type_login(root, p["email"], password)
+    if not press(page, root, SIGN_IN): return "could not find the sign-in button"
     return after(page, host, "") or ("the site did not accept the sign-in" if passwords(page).count() else None)
 
 def after(page, host, done):

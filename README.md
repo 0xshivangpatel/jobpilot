@@ -54,6 +54,15 @@ You still do CAPTCHAs and email confirmations. It never makes or uses Google, Mi
 
 Open this folder in Claude Code and it reads [CLAUDE.md](CLAUDE.md), which tells it to work hands off: check runs, fix what broke, and, if you connect your email and allow accounts in setup, open employers' confirmation links for you.
 
+## Schools on long forms
+
+Some employers ask for the degree of each school. Add them to `data/profile.yaml` and they are filled in:
+
+```yaml
+education:
+  - {school: Example University, degree: Bachelor of Technology, field: Computer Science}
+```
+
 ## Where it looks
 
 | Source | Countries | Finds jobs | Applies |

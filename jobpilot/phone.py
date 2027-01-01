@@ -48,7 +48,7 @@ def waiting(store, kind): return table(store).execute("SELECT * FROM phone WHERE
 
 def shown(used):
     """What the person approves: every answer that goes out."""
-    return {k: (os.path.basename(v) if isinstance(v, str) else v[0]) for k, v in used.items() if not k.startswith("_")}
+    return {("Resume on file" if k.lower().count(".pdf") > 1 else k): (os.path.basename(v) if isinstance(v, str) else v[0]) for k, v in used.items() if not k.startswith("_")}
 
 def offer(store, j, used, letter, ago):
     key = secrets.token_hex(6); a = shown(used)

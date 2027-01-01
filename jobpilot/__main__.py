@@ -77,7 +77,7 @@ def attempt(page, j, p, store, docs):
     """Fill one application. Returns (page, True if it is waiting at the final button)."""
     used = {}
     try: page, used, why, missing = apply.walk(page, j, p, config.load("answers.yaml", {}), docs, store)
-    except BrowserError as e: why, missing = "page problem: " + str(e).splitlines()[0][:120], []
+    except (BrowserError, ValueError) as e: why, missing = "page problem: " + str(e).splitlines()[0][:120], []
     store.set(j["id"], answers={"_letter": docs["text"], "_missing": missing, **used})
     if why == "already applied": store.set(j["id"], status="skipped", reason=why); return page, False
     if why: store.set(j["id"], status="needs_you", reason=why + (": " + "; ".join(missing)[:300] if missing else "")); return page, False

@@ -58,4 +58,14 @@ class Tailor(unittest.TestCase):
         self.assertEqual(r["skills"], ["Go", "Python", "SQL"]); self.assertEqual(r["experience"][0]["bullets"], ["two", "one"]); self.assertEqual(letter, "Dear Acme, I want the Software Engineer job.")
     def test_invented_number_in_answer(self):
         tailor.ask_model = lambda p: dict(answer="I have 7 years"); self.assertIsNone(tailor.draft_answer("Why you?", None, J(), P))
+class Schools(unittest.TestCase):
+    O = ["Associates", "Bachelors", "Certification", "High School Certificate", "Masters", "Postgraduate Diploma", "Undergraduate"]
+    def test_degree_follows_the_school_and_is_never_raised(self):
+        from jobpilot import forms
+        p = {"education": [dict(school="Example Institute", degree="Undergraduate Certificate in Security", field="Security"), dict(school="Example University", degree="Bachelor of Technology", field="Computer Science")]}
+        self.assertEqual([forms.education("Degree", x, self.O, p) for x in ("Example Institute (EI)", "Example University", "Other")], ["Certification", "Bachelors", None])
+    def test_source_and_device(self):
+        from jobpilot import forms
+        self.assertEqual(forms.heard("How Did You Hear About Us?", ["Job Board or Online Posting", "Social Media"], {"heard_from": "LinkedIn"}), "Job Board or Online Posting")
+        self.assertEqual(forms.pick("Mobile", ["Cell / Mobile", "Fax"]), "Cell / Mobile"); self.assertIsNone(forms.pick("Male", ["Female"]))
 if __name__ == "__main__": unittest.main()
