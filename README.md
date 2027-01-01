@@ -1,0 +1,72 @@
+# Jobpilot
+
+Finds fresh jobs, tailors your resume and cover letter, applies on company sites, and lines up LinkedIn so you only press send. Runs on your own computer, with your own sign-ins.
+
+## Start
+
+You need [Google Chrome](https://www.google.com/chrome/) and [Python 3.11+](https://www.python.org/downloads/). For tailored documents you also need [Claude Code](https://claude.com/claude-code), signed in with `claude auth login`. Without it, your original resume is used.
+
+```
+git clone https://github.com/0xshivangpatel/jobpilot
+```
+
+Then open the folder and double-click **jobpilot.bat** (Windows) or run `./jobpilot.sh` (Mac, Linux).
+
+The first start installs what it needs, asks about your country, city, job titles, level, languages and the usual form questions, and lets you sign in to each job site yourself. It begins in **practice mode**: company forms are filled in but not sent.
+
+## Commands
+
+Run these in the project folder. On Mac and Linux use `./jobpilot.sh` in place of `.\jobpilot`.
+
+| Command | What it does |
+|---|---|
+| `.\jobpilot` | First time: setup. After that: find, tailor and apply |
+| `.\jobpilot status` | Open the tracking page |
+| `.\jobpilot answer` | Answer form questions it could not; each answer is remembered |
+| `.\jobpilot send` | Open the applications waiting for your click |
+| `.\jobpilot live` / `practice` | Turn automatic sending on or off |
+| `.\jobpilot setup` / `login` | Change your answers, or sign in again |
+| `.\jobpilot schedule 6` | Run every 6 hours (Windows) |
+
+## Where it looks
+
+| Source | Countries | Finds jobs | Applies |
+|---|---|---|---|
+| Greenhouse, Lever, Ashby company boards | All | Yes | Automatically |
+| LinkedIn | All | After sign-in; not yet tested on a live account | You press send |
+| Naukri | India | Yes | You press send |
+| XING, Arbeitsagentur, Jobware, Berlin Startup Jobs, Arbeitnow | Germany | Yes | You press send, or finish on the company's site |
+| Personio company boards | Mostly Germany | Yes | You press send |
+| SmartRecruiters company boards | All | Yes | By hand; its forms cannot be filled in yet |
+| Indeed | All | Blocked automated browsing when tested; skipped with a note | No |
+| StepStone | Germany | Not included: it refuses automated access | No |
+
+India, Germany, the US, the UK and Canada have local settings. Other countries use LinkedIn and company boards. Add companies, countries or job sites in [`platforms.yaml`](jobpilot/platforms.yaml); most sites need only four lines there.
+
+## How it decides
+
+- **Order:** under 6 hours old first, then 24 hours, 3, 7 and 30 days. How well a job fits only orders jobs within a group.
+- **Level:** junior means no senior or mid titles, and no postings asking for more than 2 years.
+- **Language:** postings written in German, or asking for fluent German, are skipped unless you list German.
+- **Unclear details** are let through rather than dropped.
+
+## What it will not do
+
+- **Make things up.** Resume items are reordered, never rewritten. Letters and drafted answers containing a number found nowhere in your documents are thrown away. Still read what it sends: that check cannot catch every mistake.
+- **Guess personal or legal answers.** It asks you once and remembers.
+- **Get past CAPTCHAs, blocks or sign-in pages**, or read your passwords. Those jobs go to "Needs you".
+- **Apply twice.** An application is recorded before the button is pressed, so a crash cannot repeat it.
+
+## Before you use it
+
+Many job sites, LinkedIn among them, prohibit automated activity and may restrict accounts that use it. That risk is yours. Limits are low by default: 25 applications a day, 10 on LinkedIn. To send automatically on a site that starts as your click, set it to `auto` under `modes` in `data/profile.yaml`. LinkedIn always stays your click.
+
+Practice mode attaches your resume to real forms, and some sites receive a file as soon as it is attached. Tabs opened for your click are real in practice mode too.
+
+Everything about you, including signed-in browser sessions, is in the `data` folder. Git ignores it. Never share it. With Claude Code signed in, your resume and the job text are sent to Claude for tailoring.
+
+## Development
+
+`sh tests/run_all.sh` runs everything against practice sites on your own computer. Nothing is sent anywhere.
+
+[MIT licence](LICENSE)

@@ -1,0 +1,203 @@
+"""Read a form, work out each answer, fill it in. Unknown required questions are returned, never guessed."""
+import re
+from . import config, tailor
+from .store import norm
+
+# Tags every visible control with data-jp and describes it.
+SCAN = r"""
+(root) => {
+  const clean = s => (s||'').replace(/\s+/g,' ').trim();
+  const shown = e => { const r=e.getBoundingClientRect(), c=getComputedStyle(e); return r.width>1&&r.height>1&&c.visibility!='hidden'&&c.display!='none'&&!e.closest('[aria-hidden=true]'); };
+  const own = e => {
+    const by=e.getAttribute('aria-labelledby'); if(by){const t=clean(by.split(/\s+/).map(i=>document.getElementById(i)?.innerText||'').join(' ')); if(t) return t;}
+    if(e.labels&&e.labels.length){ const c=e.labels[0].cloneNode(true); c.querySelectorAll('select,option,textarea,script,style').forEach(x=>x.remove()); const t=clean(c.textContent); if(t) return t; }
+    return clean(e.getAttribute('aria-label'));
+  };
+  // Nearest text above a control that is not one of its own option labels.
+  const near = (els) => {
+    const lg=els[0].closest('fieldset')?.querySelector('legend'); if(lg&&clean(lg.innerText)&&els.every(e=>lg.closest('fieldset').contains(e))) return clean(lg.innerText);
+    const g=els[0].closest('[role=radiogroup],[role=group]'); if(g){const t=own(g); if(t) return t;}
+    let n=els[0].parentElement; const opts=els.map(e=>clean(own(e)||e.innerText));
+    for(let i=0;n&&i<8&&n!==root.parentElement;i++,n=n.parentElement){
+      if(!els.every(e=>n.contains(e))) continue;
+      const c=n.cloneNode(true); c.querySelectorAll('select,option,textarea,script,style,button,[role=listbox],[role=option]').forEach(x=>x.remove());
+      c.querySelectorAll('label').forEach(l=>{ if(opts.includes(clean(l.textContent))) l.remove(); });
+      const t=clean(c.textContent); if(t) return t.slice(0,400);
+    } return '';
+  };
+  root.querySelectorAll('[data-jp]').forEach(e=>e.removeAttribute('data-jp'));
+  const out=[], groups=new Map(); let n=0;
+  const add=(e,o)=>{ e.setAttribute('data-jp',++n); out.push(Object.assign({id:n,name:e.name||e.id||''},o)); };
+  const req=(e,l)=>!!(e.required||e.getAttribute('aria-required')=='true'||/[*✱]\s*$/.test(l)||/\((required|erforderlich|pflichtfeld)\)/i.test(l));
+  for(const e of root.querySelectorAll('input,textarea,select,[role=combobox]')){
+    const type=(e.type||'').toLowerCase();
+    if(['hidden','submit','button','search','reset','image'].includes(type)||e.disabled||/captcha/i.test(e.name+e.id)) continue;
+    if(type=='file'){ const l=clean([near([e]),own(e),e.id,e.name].filter(Boolean).join(' ')); add(e,{kind:'file',label:l,required:req(e,l),filled:e.files.length>0}); continue; }
+    if(type=='radio'||type=='checkbox'){
+      if(!shown(e)&&!(e.labels&&[...e.labels].some(shown))) continue;
+      const box=type=='radio'?(e.name||'r'):(e.name&&root.querySelectorAll(`input[type=checkbox][name="${CSS.escape(e.name)}"]`).length>1?e.name:'c'+n+Math.random());
+      const k=type+box; if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(e); continue; }
+    if(!shown(e)||e.getAttribute('tabindex')=='-1'&&!e.id) continue;
+    const l=own(e)||near([e])||clean(e.placeholder);
+    if(e.tagName=='SELECT') add(e,{kind:'select',label:l,required:req(e,l),options:[...e.options].filter(o=>o.value&&!o.disabled).map(o=>clean(o.textContent)),filled:!!e.value&&!/^(select|choose|--)/i.test(clean(e.selectedOptions[0]?.textContent))});
+    else if(e.getAttribute('role')=='combobox'){ const shell=e.closest('[class*=control],[class*=container]'); add(e,{kind:'combo',label:l,required:req(e,l),filled:!!(e.value||shell?.querySelector('[class*=single-value],[class*=singleValue],[class*=multi-value]'))}); }
+    else add(e,{kind:type=='number'?'number':type=='date'?'date':'text',label:l,long:e.tagName=='TEXTAREA',required:req(e,l),filled:!!e.value});
+  }
+  for(const els of groups.values()){
+    const t=els[0].type, single=t=='checkbox'&&els.length==1, l=single?(own(els[0])||near(els)):near(els);
+    const o=els.map(e=>clean(own(e)||e.value)), ids=els.map(e=>{e.setAttribute('data-jp',++n);return n;});
+    out.push({id:ids[0],ids,kind:single?'check':t=='radio'?'radio':'checks',label:l,options:o,required:els.some(e=>req(e,l)),filled:els.some(e=>e.checked),name:els[0].name});
+  }
+  // Yes/No pairs drawn as buttons (Ashby).
+  for(const b of root.querySelectorAll('button')) if(/^yes$/i.test(clean(b.innerText))&&shown(b)){
+    const no=[...b.parentElement.querySelectorAll('button')].find(x=>/^no$/i.test(clean(x.innerText))); if(!no) continue;
+    const l=near([b,no]), on=[b,no].some(x=>x.getAttribute('aria-pressed')=='true'||/active|selected/i.test(x.className));
+    const ids=[b,no].map(e=>{e.setAttribute('data-jp',++n);return n;}), star=[...b.closest('div').parentElement.querySelectorAll('label')].some(x=>/required/i.test(x.className));
+    out.push({id:ids[0],ids,kind:'buttons',label:l,options:['Yes','No'],required:star||/[*✱]\s*$/.test(l),filled:on,name:''});
+  }
+  return out;
+}"""
+
+def clean_label(l): return re.sub(r"\s*([*✱]|\(required\)|\(optional\)|\(erforderlich\)|\(pflichtfeld\)|required$)\s*", " ", l, flags=re.I).strip()
+
+# Questions whose answer is a statement about the person or a legal declaration. Only the user can answer these.
+PERSONAL = (r"gender|\brace\b|ethnic|veteran|disab|religio|orientation|pronoun|caste|marital|date of birth|\bage\b|nationality|citizen|"
+            r"consent|agree|certif|declare|acknowledge|criminal|convict|background (check|verif)|relative|family member|previously (been )?(employed|worked|applied)|"
+            r"non.?compete|passport|aadhaar|\bpan\b|social security|bond|salary|ctc|compensation|notice period|sponsor|visa|authori[sz]ed|relocat|when can you|start date|referr|geschlecht|staatsang|behinder|einwillig|zustimm|arbeitserlaubnis|aufenthalt|gehalt|kündigungsfrist|geburt|eintritt|verfügbar ab|umzug")
+
+def employer_question(label, p, company):
+    """'Have you worked here / do you have family here?' Answered from the lists given in setup, when they were given."""
+    from .store import company_key
+    l = norm(label)
+    if re.search(r"(previously|ever|before|past).*(employed|worked|work)|(employed|worked).*(previously|before|past)", l) and re.search(r"\bhere\b|\bby\b|\bwith us\b|\bat\b|\bfor\b", l): key = "past_employers"
+    elif re.search(r"\b(relatives?|family)\b", l) and re.search(r"work|employ", l): key = "relatives"
+    else: return None
+    # Only when the question is about this company, not e.g. "worked for a government" or "a competitor".
+    first = norm(company).split(" ")[0]
+    if not p.get(key) or not first or not (first in l or re.search(r"\bhere\b|\bwith us\b|\b(this|our) company\b", l)): return None
+    known = [company_key(x) for x in str(p[key]).split(",")]
+    return "Yes" if any(k and k != "none" and (k in company_key(company) or company_key(company) in k) for k in known) else "No"
+
+def from_profile(label, p):
+    """Answers that follow directly from the setup questions. Patterns are narrow on purpose."""
+    l = norm(label); names = p["full_name"].split()
+    first, last = names[0], " ".join(names[1:]) or names[0]
+    home = config.PLATFORMS["countries"].get(p["country"].lower(), {}).get("names", [p["country"].lower()])
+    abroad = [n for c, v in config.PLATFORMS["countries"].items() if c != p["country"].lower() for n in [c] + v["names"]]
+    from .match import in_place
+    foreign = in_place(l, abroad) or bool(re.search(r"\b(US|USA|EU|UK|European Union)\b", label.replace(".", ""))) and not in_place(l, home)
+    rules = [
+        (r"^(legal |given )?first name$|^given name$|^vorname$", first), (r"^(legal )?last name$|^surname$|^family name$|^(nachname|familienname)$", last),
+        (r"^(your )?(full |legal |legal full |candidate )?name$|^full legal name$|^(vollständiger name|vor und nachname)$", p["full_name"]),
+        (r"^(your )?(e ?mail)( address| adresse| id)?$|^confirm (your )?email( address)?$", p["email"]),
+        (r"^(mobile |cell |contact )?(phone|mobile)( ?number| no)?( with country code)?$|^contact number$|^(telefon|telefonnummer|handynummer|mobilnummer)$", p["phone"]),
+        (r"^linkedin( profile)?( url| link)?( url| link)?$", p.get("linkedin")), (r"^github( profile)?( url| link)?$", p.get("github")),
+        (r"^(portfolio|website|personal website)( url| link)?$|^other website$", p.get("portfolio")),
+        (r"^(current )?(location|city)( city)?$|^where are you (currently )?(based|located)|^city of residence$|^(wohnort|stadt|ort)$", p["city"]),
+        (r"^country( of residence)?$|^land$", p["country"]),
+        (r"notice period|kündigungsfrist", p.get("notice_period")),
+        (r"(current|present) (annual )?(salary|ctc|compensation)", p.get("current_salary")),
+        (r"(expected|desired) (annual )?(salary|ctc|compensation)|(salary|compensation) expectation|gehaltsvorstellung|gehaltswunsch", p.get("expected_salary")),
+        (r"^(total |how many )?(years of )(total )?(work |professional |relevant )?experience( do you have)?$|^total (work )?experience( in years)?$", p.get("years_experience")),
+        (r"sponsor", None if foreign else p.get("needs_sponsorship")),
+        (r"(legally )?(authori[sz]ed|eligible|permitted|right) to work|work authori[sz]ation|arbeitserlaubnis", None if foreign else p.get("work_authorized")),
+        (r"willing to relocate|open to relocat|umzugsbereit", p.get("relocate")),
+        (r"^(current|present|most recent)( or (last|previous))? (company|employer|organi[sz]ation)( name)?$", p.get("current_company")),
+        (r"wie (hast du|haben sie) von uns|how did you (first )?(hear|find|learn|get to know|come to know)", p.get("heard_from")),
+        (r"consent.*(background|reference)|(agree|willing).*background (check|verif)", p.get("background_check")),
+        (r"^(what is your )?gender( identity)?$|disclose your gender", p.get("gender")),
+    ]
+    for rx, val in rules:
+        if re.search(rx, l): return str(val).strip() if val not in (None, "") else None
+    return None
+
+def pick(value, options):
+    """The option that means the same as value, or None."""
+    v = norm(value); opts = [(o, {"ja": "yes", "nein": "no"}.get(norm(o), norm(o))) for o in options]
+    for o, n in opts:
+        if n == v: return o
+    hits = [o for o, n in opts if v and (n.startswith(v + " ") or v.startswith(n + " ") and n not in ("yes", "no"))]
+    return hits[0] if len(hits) == 1 else None
+
+def resolve(f, j, p, saved, letter):
+    """(answer, where it came from) or (None, None)."""
+    label = clean_label(f["label"]); opts = f.get("options"); key = norm(label)
+    if key in saved:
+        v = str(saved[key]); return (pick(v, opts) if opts and f["kind"] != "check" else v, "your saved answer")
+    if f["kind"] == "check":
+        if re.search(r"privacy|datenschutz|data (processing|protection)|gdpr|store my|retain", label, re.I) and f["required"] and p.get("accept_privacy", "").lower() == "yes" \
+           and not re.search(r"background|certif|declare|arbitrat|marketing|newsletter|talent ?pool", label, re.I): return "yes", "setup"
+        return None, None
+    v = employer_question(label, p, j["company"]) or from_profile(label, p)
+    if v: return (pick(v, opts) if opts else v, "setup")
+    if f["kind"] == "text" and re.search(r"cover letter|anschreiben|motivationsschreiben", label, re.I): return (letter or None, "cover letter")
+    if re.search(PERSONAL, label, re.I) or not label: return None, None
+    if f["required"] and f["kind"] in ("text", "select", "radio", "combo"):
+        a = tailor.draft_answer(label, opts, j, p)
+        if a: return a, "drafted from your resume"
+    return None, None
+
+def combo_options(page, el):
+    el.click(); page.wait_for_timeout(300)
+    box = el.get_attribute("aria-controls") or el.get_attribute("aria-owns")
+    scope = page.locator(f'[id="{box}"] [role=option]') if box and page.locator(f'[id="{box}"]').count() else page.locator("[role=option]:visible")
+    return scope, [t.strip() for t in scope.all_inner_texts()]
+
+def fill(page, root, j, p, saved, docs, store, step=""):
+    """Fill every field inside root. Returns (answers used, unanswered required questions)."""
+    used, missing = {}, []
+    def miss(f):
+        q = clean_label(f["label"]) or f["name"] or "unlabelled question"
+        missing.append(q); store.ask(q, f.get("options"), j["id"])
+    for f in root.evaluate(SCAN):
+        el = page.locator(f'[data-jp="{f["id"]}"]').first; label = clean_label(f["label"])
+        if f["kind"] == "file":
+            is_letter = re.search(r"cover|anschreiben|motivation", f["label"], re.I); is_cv = re.search(r"resume|résumé|\bcv\b|lebenslauf", f["label"], re.I)
+            path = docs["letter"] if is_letter and not (is_cv and not docs["letter"]) else docs["resume"] if is_cv else ""
+            if path: el.set_input_files(path); used[label[:80]] = path; page.wait_for_timeout(1200)
+            elif f["required"] and not f["filled"]: miss(f)
+            continue
+        if f["kind"] == "combo":
+            if f["filled"]: continue
+            scope, opts = combo_options(page, el)
+            f["options"] = opts if opts and not (len(opts) == 1 and re.search("no options|loading|type", opts[0], re.I)) else None
+            a, src = resolve(f, j, p, saved, docs["text"])
+            if a:
+                if not f["options"] or len(f["options"]) > 20:  # a search box: type, then choose
+                    el.press_sequentially(a.split(",")[0], delay=20); page.wait_for_timeout(1500)
+                    opts = [t.strip() for t in scope.all_inner_texts()]; a = pick(a, opts) or next((o for o in opts if norm(o).startswith(norm(a.split(",")[0]))), None)
+                if a and a in opts: scope.nth(opts.index(a)).click(); used[label] = [a, src]; continue
+            page.keyboard.press("Escape")
+            if f["required"]: miss(f)
+            continue
+        # Sites remember old answers. Keep them, except contact details and anything the user saved.
+        known = norm(label) in saved or from_profile(label, p) is not None
+        if f["filled"] and not known: used[label] = ["(already filled by the site)", "site"]; continue
+        a, src = resolve(f, j, p, saved, docs["text"])
+        if not a:
+            if f["required"] and not f["filled"]: miss(f)
+            continue
+        if f["kind"] == "number":
+            m = re.fullmatch(r"\D{0,4}([\d,]+(?:\.\d+)?)\D{0,12}", a)
+            if not m: miss(f); continue
+            a = m[1].replace(",", "")
+        if f["kind"] in ("text", "number", "date"):
+            if el.input_value() != a: el.fill(a)
+            # LinkedIn-style type-ahead on a plain input
+            if el.get_attribute("aria-autocomplete") or el.get_attribute("aria-expanded"):
+                page.wait_for_timeout(1000); o = page.locator("[role=option]:visible").first
+                if o.count(): o.click()
+        elif f["kind"] == "select": el.select_option(label=a)
+        elif f["kind"] == "check":
+            if a.lower() in ("yes", "true", "on"): tick(page, f["id"])
+            elif f["required"]: miss(f); continue
+        else: tick(page, f["ids"][f["options"].index(a)], button=f["kind"] == "buttons")
+        used[label] = [a, src]
+    return used, missing
+
+def tick(page, id, button=False):
+    el = page.locator(f'[data-jp="{id}"]')
+    if button: return el.click()
+    try: el.check(timeout=2000)
+    except Exception:  # styled controls hide the input behind its label
+        el.evaluate("e=>(e.labels&&e.labels[0]||e).click()")

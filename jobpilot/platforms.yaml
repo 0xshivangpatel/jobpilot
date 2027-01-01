@@ -1,0 +1,51 @@
+# Where to look, per country. Add a company by adding its board name from the
+# careers URL, e.g. https://jobs.lever.co/meesho -> lever: meesho
+boards:
+  greenhouse: [groww, razorpaysoftwareprivatelimited, inmobi, druva, rubrik, databricks, mongodb, stripe,
+    coinbase, gitlab, okta, elastic, n26, hellofresh, celonis, sumup, contentful, airbnb, figma, twilio,
+    datadog, turing, truecaller, zscaler, cloudflare]
+  lever: [cred, meesho, paytm, zeta, mindtickle, hevodata, fampay, jumpcloud, netomi, palantir]
+  ashby: [openai, notion, sarvam, atlan, elevenlabs, smallest, n8n, parloa, deepl, supabase, ramp, linear]
+  personio: [personio, everphone, clark, 1komma5grad, ottonova, instaffo]
+  smartrecruiters: [BoschGroup, DeliveryHero, Continental, SIXT, Sportradar, Vattenfall, Experian, Ubisoft2]
+# Job sites read through the browser. To add one: a search address, which links are postings, and where the id is.
+# {role} and {where} are filled in for you ({role_slug} uses-dashes). Pages must carry standard JobPosting data, as most do.
+browser_sites:
+  xing:
+    search: https://www.xing.com/jobs/search?keywords={role}&location={where}&sort=date
+    links: 'a[href*="/jobs/"]'
+    id: '/jobs/[a-z][^/?]*-(\d{6,})'
+    login: https://login.xing.com/
+  jobware:
+    search: https://www.jobware.de/jobs--fuer-{role_slug}?sort=date%3Adesc
+    links: 'a[href*="/job/"]'
+    id: '/job/[^?]*-(\d{6,})'
+  arbeitsagentur:
+    search: https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&was={role}&wo={where}&veroeffentlichtseit=7
+    links: 'a[href*="/jobdetail/"]'
+    id: '/jobdetail/([^/?#]+)'
+  berlinstartupjobs:
+    search: https://berlinstartupjobs.com/?s={role}&orderby=date&order=desc
+    links: 'h4 a[href*="berlinstartupjobs.com/"]'
+    id: 'berlinstartupjobs\.com/[a-z-]+/([^/?#]+)'
+countries:
+  india:
+    names: [india, bengaluru, bangalore, mumbai, pune, hyderabad, chennai, delhi, gurgaon, gurugram, noida, kolkata, ahmedabad, jaipur, kochi, indore, chandigarh]
+    sites: [linkedin, indeed, naukri]
+    indeed: https://in.indeed.com
+  germany:
+    names: [germany, deutschland, berlin, munich, münchen, hamburg, frankfurt, cologne, köln, stuttgart, düsseldorf, leipzig, dresden, nuremberg, nürnberg, hannover, bremen, bonn, karlsruhe, mannheim, baden-württemberg, bayern, bavaria, hessen, nordrhein-westfalen, sachsen, niedersachsen]
+    sites: [linkedin, xing, arbeitsagentur, jobware, berlinstartupjobs, indeed, arbeitnow]
+    indeed: https://de.indeed.com
+  united states:
+    names: [united states, usa, u.s., new york, san francisco, seattle, austin, boston, chicago, los angeles, denver, atlanta]
+    sites: [linkedin, indeed]
+    indeed: https://www.indeed.com
+  united kingdom:
+    names: [united kingdom, uk, england, scotland, london, manchester, edinburgh, bristol, cambridge]
+    sites: [linkedin, indeed]
+    indeed: https://uk.indeed.com
+  canada:
+    names: [canada, toronto, vancouver, montreal, ottawa, calgary, waterloo]
+    sites: [linkedin, indeed]
+    indeed: https://ca.indeed.com

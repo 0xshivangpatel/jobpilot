@@ -1,0 +1,6 @@
+#!/bin/sh
+# Each group has its own data folder and port, so they run side by side.
+PY=.venv/Scripts/python; [ -x "$PY" ] || PY=.venv/bin/python; [ -x "$PY" ] || PY=python
+L=$(mktemp -d); for t in test_logic test_apply.Auto test_apply.Stops test_apply.Modes test_apply.OneClick; do (timeout 110 $PY -m unittest tests.$t > "$L/$t" 2>&1; echo "exit $?" >> "$L/$t") & done; wait
+for f in "$L"/*; do echo "#### $(basename $f)"; tail -c ${1:-1500} "$f"; done
+! grep -Lx "exit 0" "$L"/* | grep -q .
