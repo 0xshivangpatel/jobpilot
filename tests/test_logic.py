@@ -115,6 +115,18 @@ class Refused(unittest.TestCase):
             b = pw.chromium.launch(channel="chrome", headless=True); g = b.new_page(); g.set_content(page)
             f = {x["label"].strip("*"): x for x in g.locator("form").evaluate(forms.SCAN)}; b.close()
         self.assertEqual((f["Night shift?"]["options"], f["Night shift?"]["required"]), (["Yes", "No"], True)); self.assertEqual((f["Expected CTC"]["bad"], f["Expected CTC"]["max"]), (True, 20)); self.assertIn("Acme Privacy Policy", f)
+class LinkedInStep(unittest.TestCase):
+    def test_uploads_the_made_resume_and_clicks_drawn_choices(self):
+        import pathlib, tempfile
+        from playwright.sync_api import sync_playwright
+        from jobpilot import forms
+        made = pathlib.Path(tempfile.mkdtemp()) / "Asha_Resume_Acme.pdf"; made.write_bytes(b"%PDF-1.4")
+        page = """<div id=r><div id=l><div><input type=radio name=cv checked><p>old.pdf</p></div></div><button onclick="const i=document.createElement('input');i.type='file';i.onchange=()=>{const d=document.createElement('div');d.innerHTML='<input type=radio name=cv checked><p>'+i.files[0].name+'</p>';l.prepend(d)};i.click()">Upload resume</button>
+          <p>Night shift?*</p><div role=radiogroup>""" + "".join(f"""<div role=radio aria-label="Comfortable with night shift?" aria-checked=false onclick="this.setAttribute('aria-checked','true')"><input type=radio name=n onclick="event.preventDefault()"><label></label><p>{w}</p></div>""" for w in ("Yes", "No")) + "</div></div>"
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(channel="chrome", headless=True); g = b.new_page(); g.set_content(page); s = Store()
+            used, missing = forms.fill(g, g.locator("#r"), J(), dict(P, shifts_ok="yes"), {}, dict(resume=str(made), letter="", text=""), s); on = g.locator("[role=radio]").first.get_attribute("aria-checked"); b.close(); s.db.close()
+        self.assertEqual((used.get("resume"), missing, on), (str(made), [], "true")); self.assertEqual(used["Comfortable with night shift?"][0], "Yes")
 class Gaps(unittest.TestCase):
     def test_years_in_title_and_guards(self):
         q = dict(P, also_titles=["security"])

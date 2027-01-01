@@ -51,12 +51,15 @@ SCAN = r"""
   for(const e of root.querySelectorAll('button[aria-haspopup=listbox]')) if(shown(e)){ const t=clean(e.innerText), by=e.labels&&e.labels[0]||e.id&&document.querySelector(`label[for="${CSS.escape(e.id)}"]`), l=by&&clean(by.textContent)||near([e]).replace(t,'').trim()||own(e);
     add(e,{kind:'combo',button:true,label:l,required:/required/i.test(e.getAttribute('aria-label')||'')||req(e,l),filled:!!t&&!/^(select|choose|bitte)/i.test(t)}); }
   for(const els of groups.values()){
-    const t=els[0].type, single=t=='checkbox'&&els.length==1, mine=own(els[0]), bare=/^((yes|ok),? ?)?(i )?(agree|accept|acknowledge|confirm|consent|understand|yes)\W*$/i.test(mine), l=single?(bare&&near(els)||mine||near(els)):near(els);  // a bare "I agree" says nothing: name what it agrees to
+    const t=els[0].type, single=t=='checkbox'&&els.length==1, mine=own(els[0]), bare=/^((yes|ok|i|agree|accept|acknowledge|confirm|consent|understand|and|to|this|the|above)\b\W*)+$/i.test(mine), l=single?(bare&&near(els)||mine||near(els)):near(els);  // a bare "I agree" says nothing: name what it agrees to
     // LinkedIn puts the question on every choice and the words of the choice beside it.
     const parts=els.map(e=>e.closest('[role=radio]')), asks=parts.map(x=>clean(x?.getAttribute('aria-label'))), told=els.length>1&&asks[0]&&asks.every(x=>x==asks[0]);
     const starred=told&&!/\(optional\)/i.test(asks[0]);  // the star sits outside the group; asking is safer than skipping
-    const o=els.map((e,i)=>told?clean(parts[i].textContent):clean(own(e)||e.value)), ids=els.map(e=>{e.setAttribute('data-jp',++n);return n;});
-    out.push({id:ids[0],ids,kind:single?'check':t=='radio'?'radio':'checks',label:told?asks[0]:l,options:o,required:starred||els.some(e=>req(e,l)),filled:els.some(e=>e.checked),name:els[0].name});
+    // The same question when the choices do not carry it: the words around the group, without the choices.
+    const group=els[0].closest('[role=radiogroup]'), around=()=>{ const all=parts.map(x=>clean(x.textContent)); let n=group.parentElement; for(let i=0;n&&n!==root.parentElement&&i<4;i++,n=n.parentElement){ let t=clean(n.innerText).replace(clean(group.innerText),' ').replace(/this field is required/ig,' '); t=clean(t); if(t&&!all.includes(t)) return t.slice(0,300); } return ''; };
+    const drawn=els.length>1&&parts.every(Boolean)&&group, loose=drawn&&!told?around():'';
+    const o=els.map((e,i)=>told||loose?clean(parts[i].textContent):clean(own(e)||e.value)), ids=els.map(e=>{e.setAttribute('data-jp',++n);return n;});
+    out.push({id:ids[0],ids,kind:single?'check':t=='radio'?'radio':'checks',label:told?asks[0]:loose||l,options:o,required:starred||!!loose||els.some(e=>req(e,l)),filled:els.some(e=>e.checked),name:els[0].name});
   }
   // Yes/No pairs drawn as buttons (Ashby).
   for(const b of root.querySelectorAll('button')) if(/^yes$/i.test(clean(b.innerText))&&shown(b)){
@@ -187,7 +190,12 @@ def resolve(f, j, p, saved, letter):
     label = clean_label(f["label"]); opts = f.get("options"); key = norm(label)
     if key in saved:
         v = str(saved[key]); return (pick(v, opts) if opts and f["kind"] != "check" else v, "your saved answer")
+    if opts and re.search(r"relocat", label, re.I) and str(p.get("relocate")).lower() == "yes":  # choices written out as sentences
+        here = p.get("city") and p["city"].lower() in (label + " " + (j.get("location") or "")).lower()
+        hits = [o for o in opts if re.search(r"currently live|already (live|reside)" if here else r"\bwilling to relocate", o, re.I) and not re.search(r"\bnot\b", o, re.I)]
+        if len(hits) == 1: return hits[0], "setup"
     if f["kind"] == "check":
+        if f["required"] and str(p.get("accept_terms")).lower() == "yes" and re.search(r"\bterms\b", label, re.I) and not re.search(r"background|certif|declare|arbitrat|marketing|newsletter|talent ?pool|non.?compete|waive", label, re.I): return "yes", "setup"
         if re.search(r"privacy|datenschutz|data (processing|protection)|gdpr|store my|retain", label, re.I) and f["required"] and p.get("accept_privacy", "").lower() == "yes" \
            and not re.search(r"background|certif|declare|arbitrat|marketing|newsletter|talent ?pool", label, re.I): return "yes", "setup"
         return None, None
@@ -203,7 +211,7 @@ def resolve(f, j, p, saved, letter):
         a = tailor.years_of(label, j, p) if most else 0  # experience with one thing cannot exceed the total
         return (str(min(a, most)), "your total experience" if not most else "counted from your resume") if a is not None else (None, None)
     if f["required"] and f["kind"] in ("text", "select", "radio", "combo"):
-        a = tailor.draft_answer(label, opts, j, p)
+        a = tailor.draft_answer(label, opts, j, p) or (not opts and tailor.draft_answer(label, opts, j, p)) or None  # a draft can fail the fact check by chance
         if a: return a, "drafted from your resume"
     return None, None
 
@@ -230,6 +238,24 @@ def fill(page, root, j, p, saved, docs, store, ignore=()):
         old = root.locator('[data-automation-id="delete-file"]:visible')  # Workday keeps an earlier resume in its draft and hides the upload until it is gone
         for _ in range(min(4, old.count())):
             old.first.click(); page.wait_for_timeout(1500)
+    name = os.path.basename(docs["resume"] or ""); picker = root.get_by_role("button", name=re.compile(r"^upload resume", re.I))
+    if name and docs["resume"] != p.get("resume_file") and picker.count() and not root.locator("input[type=file]").count():  # LinkedIn: a button that opens the file window
+        if name.lower() not in root.inner_text().lower():
+            with page.expect_file_chooser(timeout=10000) as win: picker.first.click()
+            win.value.set_files(docs["resume"])
+            for _ in range(20):
+                if name.lower() in root.inner_text().lower(): break
+                page.wait_for_timeout(500)
+            page.wait_for_timeout(1000)
+        for f in root.evaluate(SCAN):  # its own resume must be the chosen one
+            for o, i in zip(f.get("options") or [], f.get("ids") or []):
+                if f["kind"] == "radio" and name.lower() in o.lower() and "resume" not in used:
+                    if not page.locator(f'[data-jp="{i}"]').evaluate("e => e.checked"): tick(page, i); page.wait_for_timeout(500)
+                    used["resume"] = ""
+        used.pop("resume", None)
+        if name.lower() in root.inner_text().lower():
+            on = page.evaluate("n => [...document.querySelectorAll('input[type=radio]:checked')].some(e => { let x = e; for (let i = 0; i < 7 && x; i++, x = x.parentElement) if (x.querySelectorAll('input[type=radio]').length == 1 && (x.innerText || '').toLowerCase().includes(n)) return true; return false; })", name.lower())
+            if on: used["resume"] = docs["resume"]
     fields = root.evaluate(SCAN); split_phone = any(re.search(r"country.{0,20}code", f["label"], re.I) for f in fields)
     # Without a tailored resume, keep the one the site already has on file: it may be newer.
     on_file = docs["resume"] == p.get("resume_file") and any(f["kind"] == "radio" and f["filled"] and re.search(r"\.(pdf|docx?)\b|\bPDF", f["label"] + " ".join(f["options"])) for f in fields)
@@ -268,6 +294,7 @@ def fill(page, root, j, p, saved, docs, store, ignore=()):
             continue
         # Sites remember old answers. Keep them, except contact details and anything the user saved.
         known = norm(label) in saved or from_profile(label, p) is not None
+        if f["kind"] == "radio" and len(re.findall(r"\.(?:pdf|docx?)", label + " ".join(f["options"]), re.I)) > 1 and f["filled"]: continue  # the site's own list of resumes, settled above
         if f["filled"] and not known:
             there = "(already filled by the site)"
             if "?" in label:  # an answer to a question is shown, so nothing is approved unseen
@@ -323,6 +350,11 @@ def choose(page, el, text):
 def tick(page, id, button=False):
     el = page.locator(f'[data-jp="{id}"]')
     if button: return el.click()
+    drawn = el.locator("xpath=ancestor::*[@role='radio' or @role='checkbox'][1]")
+    if drawn.count():  # LinkedIn listens on the drawn circle, not on the input inside it
+        what = drawn.first.evaluate("e => [e.getAttribute('aria-label') || '', e.textContent.trim()]"); drawn.first.click(); page.wait_for_timeout(400)
+        if page.evaluate("w => [...document.querySelectorAll('[role=radio],[role=checkbox]')].some(e => (e.getAttribute('aria-label') || '') == w[0] && e.textContent.trim() == w[1] && (e.getAttribute('aria-checked') == 'true' || e.querySelector('input')?.checked))", what): return
+        if not el.count(): raise ValueError(f"could not choose {what[1]} for {what[0][:60]}")  # redrawn without the choice
     try: el.check(timeout=2000)
     except Exception:  # styled controls hide the input behind its label
         el.evaluate("e=>(e.labels&&e.labels[0]||e).click()")

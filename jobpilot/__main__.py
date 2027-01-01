@@ -102,11 +102,11 @@ def tidy(store):
         f = tailor.folder_of(r)
         if f.exists(): shutil.rmtree(f, ignore_errors=True); store.set(r["id"], resume="", letter="")
 
-def attempt(page, j, p, store, docs):
+def attempt(page, j, p, store, docs, agreed=None):
     """Fill one application. Returns (page, True if it is waiting at the final button)."""
     if docs is None: return page, False  # not tailored yet: stays in the queue
     used = {}
-    try: page, used, why, missing = apply.walk(page, j, p, config.load("answers.yaml", {}), docs, store)
+    try: page, used, why, missing = apply.walk(page, j, p, {**config.load("answers.yaml", {}), **(agreed or {})}, docs, store)
     except (BrowserError, ValueError) as e: why, missing = "page problem: " + str(e).splitlines()[0][:120], []
     store.set(j["id"], answers={"_letter": docs["text"], "_missing": missing, **used})
     if why == "already applied": store.set(j["id"], status="skipped", reason=why); return page, False
@@ -186,7 +186,9 @@ def deliver(p, store, j, approved):
         store.set(job_id, status="queued", reason=""); return "Today's limit is reached. I will offer it again tomorrow."
     with browser(visible=False) as ctx:
         docs = dict(resume=j["resume"], letter=j["letter"], text=json.loads(j["answers"]).get("_letter", ""))
-        page, ok = attempt(ctx.new_page(), j, p, store, docs)
+        # Use the very words that were approved: a second draft would differ.
+        agreed = {norm(k): v[0] for k, v in json.loads(j["answers"]).items() if isinstance(v, list) and len(v) == 2 and re.match(r"drafted|counted|written", str(v[1]))}
+        page, ok = attempt(ctx.new_page(), j, p, store, docs, agreed)
         if not ok: return f"Not sent: {store.get(job_id)['reason']}\n{j['url']}"
         if phone.shown(json.loads(store.get(job_id)["answers"])) != approved:
             store.set(job_id, status="queued", reason=""); return "Not sent: the form changed since you approved it. I will ask again."
