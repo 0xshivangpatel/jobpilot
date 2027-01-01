@@ -8,6 +8,7 @@ URL = site.start()
 def job(path, where="lever"): return dict(id=f"{where}:{path}", site=where, company=path, title="Software Engineer", location="Pune, India", url=URL + path, apply_url=URL + path, description="", posted=time.time() - 3600, workplace="", employment="")
 class Apply(unittest.TestCase):
     def go(self, jobs, **over):
+        if getattr(self, "store", None): self.store.db.close()
         for f in config.DATA.glob("jobs.db*"): f.unlink()
         site.SENT.clear(); p = dict(P, **over); store = Store(); self.addCleanup(store.db.close); sources.boards = lambda c: (jobs, []); app.sites = lambda p: []
         app.run(p, store); r = {j["id"]: (store.get(j["id"])["status"], store.get(j["id"])["reason"]) for j in jobs}; self.p, self.store = p, store

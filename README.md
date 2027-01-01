@@ -27,6 +27,7 @@ Run these in the project folder. On Mac and Linux use `./jobpilot.sh` in place o
 | `.\jobpilot live` / `practice` | Turn automatic sending on or off |
 | `.\jobpilot setup` / `login` | Change your answers, or sign in again |
 | `.\jobpilot phone` | Connect Telegram, to approve applications from your phone |
+| `.\jobpilot vault` | Connect Bitwarden or Vaultwarden, for accounts on employer sites |
 | `.\jobpilot schedule 4` | Look for jobs every 4 hours, out of sight (Windows) |
 | `.\jobpilot unschedule` | Stop that |
 
@@ -36,7 +37,18 @@ Searching and applying to company sites happen in the background. A window opens
 
 `phone` walks you through making your own Telegram bot. After that, each LinkedIn-style application arrives as a message with the job, the answers and the letter. Tap **Send application** or **Skip**. Nothing goes out without your tap, and if the form has changed since you approved it, it asks again. Questions it cannot answer arrive there too. A tap sends the application even in practice mode.
 
-`schedule` keeps it running with no window while the computer is on and you are signed in to Windows. It holds off sleep while plugged in. The messages pass through Telegram, so Telegram can see them, including answers such as salary.
+`schedule` keeps it running with no window while the computer is on and you are signed in to Windows. It never keeps the computer awake: after sleep or a new sign-in it picks up where it left off within about 5 minutes. The messages pass through Telegram, so Telegram can see them, including answers such as salary.
+
+## Accounts on employer sites
+
+Many employers (anything on Workday, for example) want an account first. If you allow it in setup, Jobpilot makes one with a random password from your own Bitwarden or Vaultwarden, and signs in with it next time.
+
+1. `npm install -g @bitwarden/cli`
+2. `.\jobpilot vault` and sign in. Bitwarden asks for your master password itself; Jobpilot never sees it.
+
+It looks only at entries in the vault folder "Jobpilot" and never writes a password anywhere else. What it does keep is the unlocked session, encrypted for your Windows account, so that it works while you are away. That session can open the whole vault, so a separate Bitwarden account just for job sites is the safer choice. `bw lock` ends the session.
+
+You still do CAPTCHAs and email confirmations. It never makes or uses Google, Microsoft, LinkedIn or other general accounts.
 
 ## Where it looks
 

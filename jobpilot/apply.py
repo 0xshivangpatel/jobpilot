@@ -13,13 +13,18 @@ def body(page):
     try: return page.inner_text("body", timeout=5000)
     except BrowserError: return ""
 
-def obstacle(page):
-    """Things only a person should do."""
+def captcha(page):
     for f in page.query_selector_all('iframe[src*="bframe"],iframe[src*="hcaptcha"][src*="challenge"],iframe[src*="challenges.cloudflare"]'):
         b = f.bounding_box()
         if f.is_visible() and b and b["width"] > 150 and b["height"] > 150 and b["y"] >= 0: return "the site wants a human check (CAPTCHA)"
     if re.search(r"verify (that )?you are (a )?human|checking your browser|security check", body(page)[:3000], re.I): return "the site wants a human check (CAPTCHA)"
-    if "accounts.google.com" in page.url or page.locator("input[type=password]:visible").count(): return "the site needs you to sign in or create an account"
+    return None
+
+ACCOUNT = "the site needs you to sign in or create an account"
+def obstacle(page):
+    """Things that stop a form from being filled in."""
+    if captcha(page): return captcha(page)
+    if "accounts.google.com" in page.url or page.locator("input[type=password]:visible").count(): return ACCOUNT
     return None
 
 def root_of(page):
@@ -36,19 +41,41 @@ def button(root, rx):
     b = root.get_by_role("button", name=rx)
     return next((b.nth(i) for i in range(b.count()) if b.nth(i).is_visible() and b.nth(i).is_enabled()), None)
 
+DECLINE = re.compile(r"^\s*(reject( all)?( cookies)?|decline( all)?( cookies)?|refuse( all)?|(only|use|accept)? ?(strictly )?necessary( cookies)?( only)?|alle ablehnen|ablehnen|nur notwendige.*)\s*$", re.I)
+MANUAL = re.compile(r"^\s*(apply manually|manually apply|manuell bewerben)\s*$", re.I)
+
+def has_form(page):
+    r = root_of(page)
+    if button(r, SUBMIT) or page.locator("dialog[open]:visible").count(): return True
+    if button(page.locator("body"), START): return False
+    labels = " | ".join(f["label"] for f in r.evaluate(forms.SCAN))
+    if re.search(r"first name|last name|full name|vorname|resume|lebenslauf", labels, re.I): return True
+    # An email box alone, next to an Apply link or without a Next button, is a job-alert or newsletter sign-up, not the application.
+    apply_link = page.get_by_role("link", name=START)
+    return bool(re.search("e-?mail", labels, re.I) and button(r, NEXT)) and not any(apply_link.nth(i).is_visible() for i in range(apply_link.count()))
+
 def open_form(page, url):
-    """Load the posting and press Apply if the form is not already there. Returns the page holding the form."""
-    page.goto(url, wait_until="domcontentloaded", timeout=45000); page.wait_for_timeout(2500)
-    if re.search(ALREADY, body(page)[:4000], re.I): return page, "already applied"
-    if button(root_of(page), SUBMIT): return page, None
-    for role in ("button", "link"):
-        b = page.get_by_role(role, name=START)
-        for i in range(b.count()):
-            if not b.nth(i).is_visible(): continue
-            before = len(page.context.pages); b.nth(i).click(); page.wait_for_timeout(3000)
-            if len(page.context.pages) > before:
-                page = page.context.pages[-1]; page.wait_for_load_state("domcontentloaded"); page.wait_for_timeout(2000)
-            return page, None
+    """Load the posting and press Apply, on through the employer's own job page, until a form or sign-in appears."""
+    page.goto(url, wait_until="domcontentloaded", timeout=45000); page.wait_for_timeout(2500); tried, waits = set(), 0
+    for hop in range(9):
+        if re.search(ALREADY, body(page)[:4000], re.I): return page, "already applied"
+        no = button(page.locator("body"), DECLINE)
+        if no and re.search("cookie", body(page), re.I): no.click(); page.wait_for_timeout(600)
+        if obstacle(page) or has_form(page): return page, None
+        pick = None
+        for rx in (MANUAL, START):
+            for role in ("button", "link"):
+                b = page.get_by_role(role, name=rx)
+                for i in range(min(b.count(), 12)):
+                    x = b.nth(i); mark = (page.url.split("#")[0], rx.pattern, role, i)
+                    if not pick and mark not in tried and x.is_visible() and x.is_enabled(): pick = x; tried.add(mark)
+            if pick: break
+        if not pick:
+            if waits == 4: return page, None
+            waits += 1; page.wait_for_timeout(3000); continue  # still loading
+        before = len(page.context.pages); pick.click(timeout=8000); page.wait_for_timeout(3500)
+        if len(page.context.pages) > before:
+            page = page.context.pages[-1]; page.wait_for_load_state("domcontentloaded"); page.wait_for_timeout(2500)
     return page, None
 
 def walk(page, j, p, saved, docs, store):
@@ -56,8 +83,16 @@ def walk(page, j, p, saved, docs, store):
     used, last = {}, None
     page, note = open_form(page, j["apply_url"])
     if note: return page, used, note, []
-    for _ in range(12):
+    entered = False
+    for _ in range(15):
         why = obstacle(page)
+        if why == ACCOUNT and not entered:
+            from . import accounts
+            entered = True; why = accounts.enter(page, j, p, store)
+            if not why:
+                page.wait_for_timeout(2000)
+                if not has_form(page): page, note = open_form(page, page.url)
+                continue
         if why: return page, used, why, []
         root = root_of(page)
         got, missing = forms.fill(page, root, j, p, saved, docs, store)

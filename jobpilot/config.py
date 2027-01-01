@@ -37,6 +37,8 @@ QUESTIONS = [  # key, question, default
     ("heard_from", "How did you hear about us? Usual answer", "Job board"),
     ("background_check", "Agree to background and reference checks when a form requires it? yes/no (blank = ask each time)", ""),
     ("gender", "Gender, as forms should show it (blank = ask each time, or 'Prefer not to say')", ""),
+    ("make_accounts", "Create accounts on employer sites when needed, with passwords made by your Bitwarden or Vaultwarden? yes/no", "no"),
+    ("accept_terms", "Accept an employer site's terms for you when creating that account? yes/no", "no"),
     ("accept_privacy", "Tick required privacy/data-processing boxes for you? yes/no", "no"),
 ]
 LISTS = {"locations", "roles", "workplace", "employment", "languages"}

@@ -1,8 +1,8 @@
-"""jobpilot setup | login | find | run | send | answer | status | live | practice | phone | schedule | unschedule"""
-import json, os, socket, subprocess, sys, time, traceback, webbrowser
+"""jobpilot setup | login | find | run | send | answer | status | live | practice | phone | vault | schedule | unschedule"""
+import json, os, re, socket, subprocess, sys, time, traceback, webbrowser
 from contextlib import contextmanager
 from playwright.sync_api import sync_playwright, Error as BrowserError
-from . import apply, config, dashboard, match, phone, sources, tailor
+from . import apply, config, dashboard, match, phone, sources, tailor, vault
 from .store import Store, norm
 
 HOME = {"linkedin": "https://www.linkedin.com/login", "naukri": "https://www.naukri.com/nlogin/login",
@@ -84,6 +84,9 @@ def attempt(page, j, p, store, docs):
     return page, True
 
 def run(p, store, away=False):
+    if vault.ready() and p.get("make_accounts", "").lower() == "yes":  # jobs that were waiting for the vault or a confirmed email
+        for r in store.by_status("needs_you"):
+            if re.search(r"password vault|Bitwarden command line|confirm your address|" + apply.ACCOUNT, r["reason"] or ""): store.set(r["id"], status="queued", reason="")
     open_questions = {q["question"] for q in store.questions()}
     for r in store.by_status("needs_you"):  # jobs that were only waiting for answers
         if r["reason"].startswith("questions") and not open_questions & set(json.loads(r["answers"]).get("_missing", [])): store.set(r["id"], status="queued", reason="")
@@ -153,29 +156,68 @@ def deliver(p, store, j, approved):
     dashboard.build(store)
     return {"applied": f"Sent: {j['title']} at {j['company']}.", "unconfirmed": f"I pressed send for {j['company']}, but the site showed no confirmation. Please check: {j['url']}"}.get(st, f"Not sent: {why}\n{j['url']}")
 
-def stay_awake():
-    """While plugged in, ask Windows not to sleep. Lasts only as long as this program runs; no setting is changed."""
-    if sys.platform != "win32": return
+def awake_seconds():
+    """A clock that stands still while the computer sleeps, so a nap during a run can be noticed."""
+    if sys.platform != "win32": return time.monotonic()
     import ctypes
-    power = (ctypes.c_ubyte * 12)(); ctypes.windll.kernel32.GetSystemPowerStatus(power)
-    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if power[0] == 1 else 0x80000000)
+    t = ctypes.c_ulonglong(); ctypes.windll.kernel32.QueryUnbiasedInterruptTime(ctypes.byref(t)); return t.value / 1e7
+
+def online():
+    try: socket.create_connection(("www.linkedin.com", 443), timeout=10).close(); return True
+    except OSError: return False
+
+def recover(store):
+    """Tidy up after a sleep, sign-out or crash. Returns True if something should be offered again."""
+    again = False
+    for r in store.by_status("ready"):  # approved, but stopped before the send button was pressed
+        if (r["reason"] or "").startswith("waiting for your approval") and not any(x["ref"] == r["id"] for x in phone.waiting(store, "job")):
+            store.set(r["id"], status="queued", reason=""); again = True
+    for r in store.by_status("submitting"):  # the button may have been pressed: never send again by itself
+        if time.time() - (r["applied_at"] or 0) < 300: continue
+        store.set(r["id"], status="unconfirmed", reason="interrupted while sending; please check by hand")
+        try: phone.ready() and phone.say(f"I was interrupted while sending {r['title']} at {r['company']}. Please check whether it arrived: {r['url']}")
+        except phone.Offline: pass
+    return again
+
+def due_run(hours, note):
+    """Run if it is time, or if the last run was cut short. An unfinished run is repeated; jobs already handled are not."""
+    st = config.load("away.yaml", {}); tries = st.get("tries", 0) if st.get("unfinished") else 0
+    if not (0 < tries < 3) and time.time() - st.get("last", 0) < hours * 3600: return
+    if not online(): return  # just woken up: wait for the network
+    config.save("away.yaml", {"last": time.time(), "unfinished": True, "tries": tries + 1})
+    searched = config.load("state.yaml", {}); store = Store()
+    try:
+        recover(store); before = {r["id"] for r in store.by_status("needs_you")}
+        wall, awake = time.time(), awake_seconds()
+        run(config.profile(), store, away=True)
+        if (time.time() - wall) - (awake_seconds() - awake) > 60:
+            config.save("state.yaml", searched)  # search the same period again
+            for r in store.by_status("needs_you"):
+                if r["id"] not in before and r["reason"].startswith("page problem"): store.set(r["id"], status="queued", reason="")
+            config.save("away.yaml", {"last": time.time(), "unfinished": True, "tries": 1})
+            return note("the computer slept during this run; picking it up again")
+        config.save("away.yaml", {"last": time.time(), "unfinished": False})
+        note("run finished: " + ", ".join(f"{v} {k}" for k, v in dashboard.counts(store).items() if v))
+    finally: store.db.close()
 
 def away(hours, once=False):
-    """Stays running in the background: a job run every few hours, and the phone in between."""
+    """Stays running in the background: a job run every few hours, and the phone in between. Never keeps the computer awake."""
     lock = socket.socket()
     try: lock.bind(("127.0.0.1", 47391))
     except OSError: return  # already running
     log = open(config.DATA / "away.log", "a", encoding="utf8", buffering=1)
     note = lambda s: log.write(time.strftime("%Y-%m-%d %H:%M ") + s + "\n")
     note("started")
+    store = Store()
+    if recover(store): config.save("away.yaml", {**config.load("away.yaml", {}), "unfinished": True, "tries": 1})
+    store.db.close()
     while True:
-        stay_awake()
         try:
-            if time.time() - config.load("away.yaml", {}).get("last", 0) >= hours * 3600:
-                config.save("away.yaml", {"last": time.time()}); store = Store(); run(config.profile(), store, away=True)
-                note("run finished: " + ", ".join(f"{v} {k}" for k, v in dashboard.counts(store).items() if v)); store.db.close()
+            due_run(hours, note)
             if phone.ready():
-                store = Store(); phone.listen(store, send_approved, wait=0 if once else 25); store.db.close()
+                store = Store()
+                try: phone.listen(store, send_approved, wait=0 if once else 25)
+                finally: store.db.close()
             elif not once: time.sleep(30)
         except phone.Offline as e: note(str(e)); once or time.sleep(60)
         except (Exception, SystemExit): note(traceback.format_exc()); once or time.sleep(60)
@@ -187,11 +229,11 @@ def schedule(hours):
     start.write_text(f"import os, sys\nos.chdir({str(config.ROOT)!r}); sys.path.insert(0, {str(config.ROOT)!r})\nfrom jobpilot.__main__ import away\naway({hours})\n", encoding="utf8")
     exe = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     ps = ("$a=New-ScheduledTaskAction -Execute $env:JP_E -Argument ('\"'+$env:JP_S+'\"');"
-          "$t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 10);"
+          "$t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5);"
           "$s=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable;"
           "Register-ScheduledTask -TaskName JobPilot -Action $a -Trigger $t -Settings $s -Force -ErrorAction Stop | Out-Null")
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], env={**os.environ, "JP_E": exe, "JP_S": str(start)}, check=True)
-    print(f"On. It looks for jobs every {hours} hours while this computer is awake and you are signed in to Windows. Turn it off with: jobpilot unschedule")
+    print(f"On. It looks for jobs every {hours} hours while this computer is awake and you are signed in to Windows, and picks up where it left off after sleep or sign-in. Turn it off with: jobpilot unschedule")
 
 def send(p, store, ctx, batch=4):
     """Open filled-in applications in tabs. The user presses the site's own send button; we watch and record it."""
@@ -246,7 +288,7 @@ def main():
     for s in filter(None, (sys.stdout, sys.stderr)): s.reconfigure(encoding="utf8", errors="replace")
     if cmd == "setup": return config.setup()
     if cmd == "start": return start()
-    if cmd not in ("login", "find", "run", "send", "answer", "status", "live", "practice", "phone", "schedule", "unschedule", "away"): return print(__doc__)
+    if cmd not in ("login", "find", "run", "send", "answer", "status", "live", "practice", "phone", "vault", "schedule", "unschedule", "away"): return print(__doc__)
     p, store = config.profile(), Store()
     if cmd == "login": login(p)
     elif cmd == "find":
@@ -265,6 +307,9 @@ def main():
             for r in store.by_status("practiced"): store.set(r["id"], status="queued", reason="")
         print("Live: company applications will be sent automatically." if p["live"] else "Practice: forms are filled in but not sent.")
     elif cmd == "phone": phone.pair()
+    elif cmd == "vault":
+        try: vault.unlock()
+        except vault.Locked as e: print(f"{e}. Install it with: npm install -g @bitwarden/cli")
     elif cmd == "schedule": schedule(float(sys.argv[2]) if len(sys.argv) > 2 else 4)
     elif cmd == "unschedule": subprocess.run(["powershell", "-NoProfile", "-Command", "Stop-ScheduledTask JobPilot; Unregister-ScheduledTask JobPilot -Confirm:$false"])
     elif cmd == "away": away(float(sys.argv[2]) if len(sys.argv) > 2 else 4)

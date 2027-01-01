@@ -25,13 +25,13 @@ SCAN = r"""
       const t=clean(c.textContent); if(t) return t.slice(0,400);
     } return '';
   };
-  root.querySelectorAll('[data-jp]').forEach(e=>e.removeAttribute('data-jp'));
+  document.querySelectorAll('[data-jp]').forEach(e=>e.removeAttribute('data-jp'));
   const out=[], groups=new Map(); let n=0;
   const add=(e,o)=>{ e.setAttribute('data-jp',++n); out.push(Object.assign({id:n,name:e.name||e.id||''},o)); };
   const req=(e,l)=>!!(e.required||e.getAttribute('aria-required')=='true'||/[*✱]\s*$/.test(l)||/\((required|erforderlich|pflichtfeld)\)/i.test(l));
   for(const e of root.querySelectorAll('input,textarea,select,[role=combobox]')){
     const type=(e.type||'').toLowerCase();
-    if(['hidden','submit','button','search','reset','image'].includes(type)||e.disabled||/captcha/i.test(e.name+e.id)) continue;
+    if(['hidden','password','submit','button','search','reset','image'].includes(type)||e.disabled||/captcha/i.test(e.name+e.id)) continue;
     if(type=='file'){ const l=clean([near([e]),own(e),e.id,e.name].filter(Boolean).join(' ')); add(e,{kind:'file',label:l,required:req(e,l),filled:e.files.length>0}); continue; }
     if(type=='radio'||type=='checkbox'){
       if(!shown(e)&&!(e.labels&&[...e.labels].some(shown))) continue;
@@ -43,6 +43,9 @@ SCAN = r"""
     else if(e.getAttribute('role')=='combobox'){ const shell=e.closest('[class*=control],[class*=container]'); add(e,{kind:'combo',label:l,required:req(e,l),filled:!!(e.value||shell?.querySelector('[class*=single-value],[class*=singleValue],[class*=multi-value]'))}); }
     else add(e,{kind:type=='number'?'number':type=='date'?'date':'text',label:l,long:e.tagName=='TEXTAREA',required:req(e,l),filled:!!e.value});
   }
+  // Dropdowns drawn as buttons (Workday).
+  for(const e of root.querySelectorAll('button[aria-haspopup=listbox]')) if(shown(e)){ const t=clean(e.innerText), l=near([e]).replace(t,'').trim()||own(e);
+    add(e,{kind:'combo',button:true,label:l,required:/required/i.test(e.getAttribute('aria-label')||'')||req(e,l),filled:!!t&&!/^(select|choose|bitte)/i.test(t)}); }
   for(const els of groups.values()){
     const t=els[0].type, single=t=='checkbox'&&els.length==1, l=single?(own(els[0])||near(els)):near(els);
     const o=els.map(e=>clean(own(e)||e.value)), ids=els.map(e=>{e.setAttribute('data-jp',++n);return n;});
@@ -148,7 +151,7 @@ def combo_options(page, el):
     scope = page.locator(f'[id="{box}"] [role=option]') if box and page.locator(f'[id="{box}"]').count() else page.locator("[role=option]:visible")
     return scope, [t.strip() for t in scope.all_inner_texts()]
 
-def fill(page, root, j, p, saved, docs, store, step=""):
+def fill(page, root, j, p, saved, docs, store, ignore=()):
     """Fill every field inside root. Returns (answers used, unanswered required questions)."""
     used, missing = {}, []
     def miss(f):
@@ -158,6 +161,7 @@ def fill(page, root, j, p, saved, docs, store, step=""):
     # Without a tailored resume, keep the one the site already has on file: it may be newer.
     on_file = docs["resume"] == p.get("resume_file") and any(f["kind"] == "radio" and f["filled"] and re.search(r"\.(pdf|docx?)\b|\bPDF", f["label"] + " ".join(f["options"])) for f in fields)
     for f in fields:
+        if f["label"] in ignore: continue
         el = page.locator(f'[data-jp="{f["id"]}"]').first; label = clean_label(f["label"])
         if f["kind"] == "file":
             is_letter = re.search(r"cover|anschreiben|motivation", f["label"], re.I); is_cv = re.search(r"resume|résumé|\bcv\b|lebenslauf", f["label"], re.I)
@@ -172,7 +176,7 @@ def fill(page, root, j, p, saved, docs, store, step=""):
             f["options"] = opts if opts and not (len(opts) == 1 and re.search("no options|loading|type", opts[0], re.I)) else None
             a, src = resolve(f, j, p, saved, docs["text"])
             if a:
-                if not f["options"] or len(f["options"]) > 20:  # a search box: type, then choose
+                if not f.get("button") and (not f["options"] or len(f["options"]) > 20):  # a search box: type, then choose
                     el.press_sequentially(a.split(",")[0], delay=20); page.wait_for_timeout(1500)
                     opts = [t.strip() for t in scope.all_inner_texts()]; a = pick(a, opts) or next((o for o in opts if norm(o).startswith(norm(a.split(",")[0]))), None)
                 if a and a in opts: scope.nth(opts.index(a)).click(); used[label] = [a, src]; continue
