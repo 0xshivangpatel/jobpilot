@@ -2,7 +2,7 @@
 
 Jobpilot only reads and writes entries in the vault folder "Jobpilot". Passwords are never printed, logged or saved elsewhere.
 """
-import base64, json, os, shutil, subprocess, sys
+import base64, json, os, re, shutil, subprocess, sys
 from . import config
 
 FOLDER = "Jobpilot"
@@ -25,12 +25,20 @@ def protect(data, undo=False):
     try: return ctypes.string_at(out.p, out.n)
     finally: ctypes.windll.kernel32.LocalFree(out.p)
 
+def server(ask=input):
+    print("Where is your vault?\n  Bitwarden account (bitwarden.com): just press Enter\n  Bitwarden EU account: type eu\n  Your own Vaultwarden: type its full address, like https://vault.example.com")
+    while True:
+        a = ask("> ").strip().rstrip("/")
+        if not a: return "https://vault.bitwarden.com"
+        if a.lower() == "eu": return "https://vault.bitwarden.eu"
+        if re.fullmatch(r"https://[^\s/]+\.[^\s/]+(/\S*)?|https?://(localhost|127\.0\.0\.1)(:\d+)?(/\S*)?", a): return a
+        print("That is not a web address. Press Enter for normal Bitwarden, or type an address that starts with https://")
+
 def unlock():
     """Run by the user in a terminal. Bitwarden itself asks for the email and master password."""
     bw = program(); state = json.loads(subprocess.run([bw, "status"], capture_output=True, text=True).stdout or "{}")
     if state.get("status") == "unauthenticated":
-        server = input("Vaultwarden address (Enter for normal Bitwarden): ").strip()
-        if server: subprocess.run([bw, "config", "server", server], check=True)
+        subprocess.run([bw, "config", "server", server()], check=True, stdout=subprocess.DEVNULL)  # always set, so a wrong address from before is replaced
         if subprocess.run([bw, "login"]).returncode: return print("Sign-in did not work.")
     r = subprocess.run([bw, "unlock", "--raw"], stdout=subprocess.PIPE)
     if r.returncode or not r.stdout.strip(): return print("The vault was not unlocked.")

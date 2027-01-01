@@ -27,6 +27,9 @@ class Refuses(Apply):
         for over in (dict(), dict(make_accounts="yes")):
             self.assertEqual(self.go([job("/hop")], **over)["lever:/hop"][0], "needs_you")
         self.assertIn("vault is locked", self.go([job("/hop")], make_accounts="yes", accept_terms="yes")["lever:/hop"][1]); self.assertEqual(site.SENT, [])
+    def test_vault_address(self):
+        for typed, want in ((["y", "http://x.example.com", ""], "https://vault.bitwarden.com"), (["EU"], "https://vault.bitwarden.eu"), (["https://vault.example.com/"], "https://vault.example.com")):
+            it = iter(typed); self.assertEqual(vault.server(lambda _: next(it)), want)
     def test_session_file_is_encrypted(self):
         import sys
         b = vault.protect(b"secret-session"); self.assertEqual(vault.protect(b, undo=True), b"secret-session")
