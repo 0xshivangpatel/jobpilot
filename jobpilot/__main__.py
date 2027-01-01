@@ -1,5 +1,6 @@
 """jobpilot setup | login | find | run | send | answer | status | live | practice | phone | vault | schedule | unschedule"""
 import json, os, re, socket, subprocess, sys, time, traceback, webbrowser
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 from playwright.sync_api import sync_playwright, Error as BrowserError
 from . import apply, config, dashboard, match, phone, sources, tailor, vault
@@ -69,12 +70,24 @@ def queue(p, store):
         out.append((next(s for lim, s in ((6, 6), (24, 5), (72, 4), (168, 3), (1e9, 2)) if h <= lim), (j["score"] or 0) % 100, j))
     return [j for *_, j in sorted(out, key=lambda x: (-x[0], -x[1]))]
 
+def employer_text(ctx, j):
+    """The posting as the employer's own site shows it, for when the job site's copy could not be read."""
+    page = ctx.new_page()
+    try:
+        page, note = apply.open_form(page, j["apply_url"]); own = re.sub(r"/apply(/[^?]*)?(\?.*)?$", "", page.url)
+        if note and "account" not in note or urlsplit(own).netloc == urlsplit(j["url"]).netloc: return ""
+        page.goto(own, wait_until="domcontentloaded"); page.wait_for_timeout(5000)
+        return (sources.read_posting(page, j["site"], j["id"].split(":", 1)[1], own) or {}).get("description") or ""
+    except (BrowserError, ValueError): return ""
+    finally: page.close()
+
 def documents(j, p, store, pdf, ctx=None):
     always = p.get("tailor", "").lower() == "always"
     if j.get("resume") and os.path.exists(j["resume"]) and j.get("answers") and not (always and j["resume"] == p.get("resume_file")):
         return dict(resume=j["resume"], letter=j["letter"], text=json.loads(j["answers"]).get("_letter", ""))
     if len(j["description"] or "") < 400 and ctx:
         more = sources.reread(ctx, j)
+        if len(more) < 400: more = employer_text(ctx, j) or more
         if len(more) > len(j["description"] or ""): j["description"] = more; store.set(j["id"], description=more)
     if always and len(j["description"] or "") < 400: return None  # nothing to tailor to
     r, l, text, note = tailor.prepare(j, p, pdf)

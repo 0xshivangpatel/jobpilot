@@ -31,6 +31,8 @@ QUESTIONS = [  # key, question, default
     ("work_authorized", "Legally allowed to work in that country? yes/no", ""),
     ("needs_sponsorship", "Need visa sponsorship there? yes/no", ""),
     ("relocate", "Willing to relocate? yes/no", ""),
+    ("onsite_ok", "Willing to work from the employer's office? yes/no (blank = ask each time)", ""),
+    ("shifts_ok", "Willing to work night, rotating or weekend shifts? yes/no (blank = ask each time)", ""),
     ("languages", "Languages you can work in, comma separated", "English"),
     ("current_company", "Current or last company (or 'None')", ""),
     ("past_employers", "Every company you have worked for, comma separated (or 'none'); used for 'have you worked here before?'", ""),

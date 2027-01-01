@@ -29,27 +29,34 @@ SCAN = r"""
   const out=[], groups=new Map(); let n=0;
   const add=(e,o)=>{ e.setAttribute('data-jp',++n); out.push(Object.assign({id:n,name:e.name||e.id||''},o)); };
   const req=(e,l)=>!!(e.required||e.getAttribute('aria-required')=='true'||/[*✱]\s*$/.test(l)||/\((required|erforderlich|pflichtfeld)\)/i.test(l));
+  // What the site says about one field: a refusal, and the most characters it takes.
+  const said = e => { let n=e, t=''; for(let i=0;n.parentElement&&n.parentElement!==root&&i<4;i++){ n=n.parentElement; if(n.querySelectorAll('input,textarea,select').length>1) break; t=n.innerText||''; }
+    return {bad:e.getAttribute('aria-invalid')=='true'||/^\s*(invalid|please enter a|enter a (whole|decimal|valid)|must be)\b/im.test(t), max:e.maxLength>0?e.maxLength:+(t.match(/^\s*\d+\s*\/\s*(\d+)\s*$/m)||[])[1]||0}; };
   for(const e of root.querySelectorAll('input,textarea,select,[role=combobox]')){
     const type=(e.type||'').toLowerCase();
     if(['hidden','password','submit','button','search','reset','image'].includes(type)||e.disabled||/captcha/i.test(e.name+e.id)) continue;
     if(type=='file'){ const l=clean([near([e]),own(e),e.id,e.name].filter(Boolean).join(' ')); add(e,{kind:'file',label:l,required:req(e,l),filled:e.files.length>0}); continue; }
     if(type=='radio'||type=='checkbox'){
-      if(!shown(e)&&!(e.labels&&[...e.labels].some(shown))) continue;
+      const drawn=e.closest('[role=radio],[role=checkbox]');
+      if(!shown(e)&&!(e.labels&&[...e.labels].some(shown))&&!(drawn&&drawn!==e&&!e.closest('[aria-hidden=true]'))) continue;  // may still be drawing
       const box=type=='radio'?(e.name||'r'):(e.name&&root.querySelectorAll(`input[type=checkbox][name="${CSS.escape(e.name)}"]`).length>1?e.name:'c'+n+Math.random());
       const k=type+box; if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(e); continue; }
     if(!shown(e)||e.getAttribute('tabindex')=='-1'&&!e.id) continue;
     const l=own(e)||near([e])||clean(e.placeholder);
     if(e.tagName=='SELECT') add(e,{kind:'select',label:l,required:req(e,l),options:[...e.options].filter(o=>o.value&&!o.disabled).map(o=>clean(o.textContent)),filled:!!e.value&&!/^(select|choose|--)/i.test(clean(e.selectedOptions[0]?.textContent))});
     else if(e.getAttribute('role')=='combobox'){ const shell=e.closest('[class*=control],[class*=container]'); add(e,{kind:'combo',label:l,required:req(e,l),filled:!!(e.value||shell?.querySelector('[class*=single-value],[class*=singleValue],[class*=multi-value]'))}); }
-    else { const multi=e.closest('[data-automation-id*=multiselect i],[data-automation-id*=multiSelect i]'), chosen=multi&&(multi.querySelector('[data-automation-id=selectedItem]')||/[1-9]\d* items? selected/i.test(multi.innerText)); add(e,{kind:type=='number'?'number':type=='date'?'date':'text',label:l,long:e.tagName=='TEXTAREA',required:req(e,l),filled:!!e.value||!!chosen}); }
+    else { const multi=e.closest('[data-automation-id*=multiselect i],[data-automation-id*=multiSelect i]'), chosen=multi&&(multi.querySelector('[data-automation-id=selectedItem]')||/[1-9]\d* items? selected/i.test(multi.innerText)); add(e,{...said(e),kind:type=='number'?'number':type=='date'?'date':'text',label:l,long:e.tagName=='TEXTAREA',required:req(e,l),filled:!!e.value||!!chosen}); }
   }
   // Dropdowns drawn as buttons (Workday).
   for(const e of root.querySelectorAll('button[aria-haspopup=listbox]')) if(shown(e)){ const t=clean(e.innerText), by=e.labels&&e.labels[0]||e.id&&document.querySelector(`label[for="${CSS.escape(e.id)}"]`), l=by&&clean(by.textContent)||near([e]).replace(t,'').trim()||own(e);
     add(e,{kind:'combo',button:true,label:l,required:/required/i.test(e.getAttribute('aria-label')||'')||req(e,l),filled:!!t&&!/^(select|choose|bitte)/i.test(t)}); }
   for(const els of groups.values()){
     const t=els[0].type, single=t=='checkbox'&&els.length==1, mine=own(els[0]), bare=/^((yes|ok),? ?)?(i )?(agree|accept|acknowledge|confirm|consent|understand|yes)\W*$/i.test(mine), l=single?(bare&&near(els)||mine||near(els)):near(els);  // a bare "I agree" says nothing: name what it agrees to
-    const o=els.map(e=>clean(own(e)||e.value)), ids=els.map(e=>{e.setAttribute('data-jp',++n);return n;});
-    out.push({id:ids[0],ids,kind:single?'check':t=='radio'?'radio':'checks',label:l,options:o,required:els.some(e=>req(e,l)),filled:els.some(e=>e.checked),name:els[0].name});
+    // LinkedIn puts the question on every choice and the words of the choice beside it.
+    const parts=els.map(e=>e.closest('[role=radio]')), asks=parts.map(x=>clean(x?.getAttribute('aria-label'))), told=els.length>1&&asks[0]&&asks.every(x=>x==asks[0]);
+    const starred=told&&!/\(optional\)/i.test(asks[0]);  // the star sits outside the group; asking is safer than skipping
+    const o=els.map((e,i)=>told?clean(parts[i].textContent):clean(own(e)||e.value)), ids=els.map(e=>{e.setAttribute('data-jp',++n);return n;});
+    out.push({id:ids[0],ids,kind:single?'check':t=='radio'?'radio':'checks',label:told?asks[0]:l,options:o,required:starred||els.some(e=>req(e,l)),filled:els.some(e=>e.checked),name:els[0].name});
   }
   // Yes/No pairs drawn as buttons (Ashby).
   for(const b of root.querySelectorAll('button')) if(/^yes$/i.test(clean(b.innerText))&&shown(b)){
@@ -67,7 +74,7 @@ def clean_label(l): return re.sub(r"\s*([*✱]|\(required\)|\(optional\)|\(erfor
 # Questions whose answer is a statement about the person or a legal declaration. Only the user can answer these.
 PERSONAL = (r"gender|\brace\b|ethnic|veteran|disab|religio|orientation|pronoun|caste|marital|date of birth|\bage\b|nationality|citizen|"
             r"consent|agree|certif|declare|acknowledge|criminal|convict|background (check|verif)|relative|family member|previously (been )?(employed|worked|applied)|"
-            r"government (employee|official)|conflict of interest|restrictive covenant|non.?compete|passport|aadhaar|\bpan\b|social security|bond|salary|ctc|compensation|notice period|sponsor|visa|authori[sz]ed|relocat|when can you|start date|referr|geschlecht|staatsang|behinder|einwillig|zustimm|arbeitserlaubnis|aufenthalt|gehalt|kündigungsfrist|geburt|eintritt|verfügbar ab|umzug")
+            r"comfortable|\bshifts?\b|government (employee|official)|conflict of interest|restrictive covenant|non.?compete|passport|aadhaar|\bpan\b|social security|bond|salary|ctc|compensation|notice period|sponsor|visa|authori[sz]ed|relocat|when can you|start date|referr|geschlecht|staatsang|behinder|einwillig|zustimm|arbeitserlaubnis|aufenthalt|gehalt|kündigungsfrist|geburt|eintritt|verfügbar ab|umzug")
 
 def employer_question(label, p, company):
     """'Have you worked here / do you have family here?' Answered from the lists given in setup, when they were given."""
@@ -111,6 +118,9 @@ def from_profile(label, p):
         # "Will you need a permit/visa/support?" is the opposite of "may you work here?", so it is looked for first.
         (r"sponsor|\b(require|need)\b.{0,60}\b(visa|work permit|permit|right to work|work authori[sz]ation|immigration)\b", None if foreign else p.get("needs_sponsorship")),
         (r"(legally )?(authori[sz]ed|eligible|permitted|right) to work|work authori[sz]ation|arbeitserlaubnis", None if foreign else p.get("work_authorized")),
+        (r"\b(start|join) (immediately|right away)\b|immediate joiner", "yes" if re.match(r"immediate", str(p.get("notice_period") or ""), re.I) else None),
+        (r"(willing|comfortable|ready|able|open|okay|ok)\b.*\b(night|rotational|24 ?x ?7|weekends?|shifts?)\b", p.get("shifts_ok")),
+        (r"(willing|comfortable|ready|able|open|okay|ok)\b.*\b(from (the |our )?(\w+ )?office|on ?site|in office|wfo)\b", p.get("onsite_ok")),
         (r"(willing|ready|able|comfortable) to relocate|open to relocat|umzugsbereit", p.get("relocate")),
         (r"^(current|present|most recent)( or (last|previous))? (company|employer|organi[sz]ation)( name)?$", p.get("current_company")),
         (r"wie (hast du|haben sie) von uns|how did you (first )?(hear|find|learn|get to know|come to know)", p.get("heard_from")),
@@ -159,6 +169,19 @@ def heard(label, opts, p):
         if len(hits) == 1: return hits[0]
     return None
 
+def shorter(label, value):
+    """Another way to write an answer that a field refused, or None. Never changes what it says."""
+    v = value.strip(); m = re.match(r"^(yes|no)\b(?=.)", v, re.I)
+    if m: return m[1].capitalize()
+    if v.lower() == "no" and re.search(r"\bexperience\b", label, re.I): return "0"  # the field wants a number
+    if re.search(r"salary|\bctc\b|compensation|\bpay\b", label, re.I):
+        n = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(lpa|lakhs?|lacs?)( per annum)?", v, re.I)
+        if n: return str(round(float(n[1]) * 100000))
+        if v.isdigit() and int(v) >= 100000: return f"{int(v) / 100000:g}"
+    if re.search(r"notice", label, re.I) and re.match(r"immediate", v, re.I): return "0"
+    if re.search(r"notice", label, re.I) and re.fullmatch(r"\d+ days", v, re.I): return v.split()[0]
+    return None
+
 def resolve(f, j, p, saved, letter):
     """(answer, where it came from) or (None, None)."""
     label = clean_label(f["label"]); opts = f.get("options"); key = norm(label)
@@ -199,6 +222,14 @@ def fill(page, root, j, p, saved, docs, store, ignore=()):
     def miss(f):
         q = clean_label(f["label"]) or f["name"] or "unlabelled question"
         missing.append(q); store.ask(q, f.get("options"), j["id"])
+    drop = root.locator('[data-automation-id="file-upload-drop-zone"], [data-automation-id="file-upload-input-ref"]')
+    for _ in range(8 if drop.count() else 0):  # the draft's saved files appear a moment after the page
+        if root.locator('[data-automation-id="delete-file"]').count(): break
+        page.wait_for_timeout(1000)
+    if docs["resume"] and docs["resume"] != p.get("resume_file") and os.path.basename(docs["resume"]).lower() not in root.inner_text().lower():
+        old = root.locator('[data-automation-id="delete-file"]:visible')  # Workday keeps an earlier resume in its draft and hides the upload until it is gone
+        for _ in range(min(4, old.count())):
+            old.first.click(); page.wait_for_timeout(1500)
     fields = root.evaluate(SCAN); split_phone = any(re.search(r"country.{0,20}code", f["label"], re.I) for f in fields)
     # Without a tailored resume, keep the one the site already has on file: it may be newer.
     on_file = docs["resume"] == p.get("resume_file") and any(f["kind"] == "radio" and f["filled"] and re.search(r"\.(pdf|docx?)\b|\bPDF", f["label"] + " ".join(f["options"])) for f in fields)
@@ -230,9 +261,20 @@ def fill(page, root, j, p, saved, docs, store, ignore=()):
             continue
         if f["kind"] == "check" and f["filled"] and not f["required"] and re.search(r"^follow\b", label, re.I):  # ticked in advance by LinkedIn
             page.locator(f'[data-jp="{f["id"]}"]').evaluate("e=>e.click()"); continue
+        if f.get("bad") and f["filled"] and f["kind"] in ("text", "number"):  # the site refused what is in this field
+            a = shorter(label, el.input_value())
+            if a: el.fill(a); used[label] = [a, "written the way the site asks"]
+            else: miss(f)
+            continue
         # Sites remember old answers. Keep them, except contact details and anything the user saved.
         known = norm(label) in saved or from_profile(label, p) is not None
-        if f["filled"] and not known: used[label] = ["(already filled by the site)", "site"]; continue
+        if f["filled"] and not known:
+            there = "(already filled by the site)"
+            if "?" in label:  # an answer to a question is shown, so nothing is approved unseen
+                if f["kind"] in ("text", "number", "date"): there = el.input_value() or there
+                elif f["kind"] == "select": there = el.evaluate("e => e.selectedOptions[0]?.textContent.trim()") or there
+                elif f["kind"] in ("radio", "checks"): there = ", ".join(o for o, i in zip(f["options"], f["ids"]) if page.locator(f'[data-jp="{i}"]').evaluate("e => e.checked")) or there
+            used[label] = [there, "site"]; continue
         for _ in range(8):  # the choices may still be loading
             if f["kind"] != "select" or f["options"]: break
             page.wait_for_timeout(1000)
@@ -250,6 +292,9 @@ def fill(page, root, j, p, saved, docs, store, ignore=()):
             there = re.sub(r"\D", "", el.input_value())
             if f["filled"] and there[-8:] == digits[-8:] and not (split_phone and there == digits): used[label] = ["(already filled by the site)", "site"]; continue
             if split_phone: a = digits[-10:] if p["country"].lower() in ("india", "united states", "canada") else re.sub(r"^\+\d{2}\s*", "", p["phone"])
+        if f["kind"] == "text" and f.get("max") and len(a) > f["max"]:
+            a = shorter(label, a)
+            if not a or len(a) > f["max"]: miss(f); continue
         if f["kind"] in ("text", "number", "date"):
             if el.input_value() != a: el.fill(a)
             # LinkedIn-style type-ahead on a plain input

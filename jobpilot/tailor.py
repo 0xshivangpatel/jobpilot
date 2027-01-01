@@ -202,16 +202,16 @@ def prepare(j, p, pdf):
     """Write this job's documents. pdf(html, path) renders a page. Returns (resume path, letter path, letter text, note)."""
     folder = folder_of(j)
     folder.mkdir(parents=True, exist_ok=True)
-    who = re.sub(r"\W+", "_", p["full_name"])
+    who = re.sub(r"\W+", "_", p["full_name"]); firm = re.sub(r"[^A-Za-z0-9]+", "_", j["company"]).strip("_")[:25].strip("_") or "job"  # a name of its own, so a site's saved draft is not mistaken for it
     resume, letter, note = tailor(j, p)
     rpath = p.get("resume_file") or ""
     if resume:
-        rpath = str(folder / f"{who}_Resume.pdf")
+        rpath = str(folder / f"{who}_Resume_{firm}.pdf")
         for size in SIZES:
             pdf(resume_html(resume, {"linkedin": p.get("linkedin"), "github": p.get("github")}, size), rpath)
             if pages(rpath) < 2: break
     lpath = ""
     if letter:
-        lpath = str(folder / f"{who}_Cover_Letter.pdf")
+        lpath = str(folder / f"{who}_Cover_Letter_{firm}.pdf")
         pdf(f"<meta charset=utf8><style>{CSS}</style>" + "".join(f"<p>{html.escape(x)}</p>" for x in re.split(r"\n\s*\n|\n", letter) if x.strip()), lpath)
     return rpath, lpath, letter or "", note

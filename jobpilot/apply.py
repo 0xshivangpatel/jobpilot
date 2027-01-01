@@ -88,6 +88,21 @@ def open_form(page, url):
             page = page.context.pages[-1]; page.wait_for_load_state("domcontentloaded"); page.wait_for_timeout(2500)
     return page, None
 
+STEP = "[data-automation-id=progressBarActiveStep]"  # Workday: the title of a step shows seconds before its questions
+CONTENT = "[data-automation-id^=formField], [data-automation-id=file-upload-drop-zone], [data-automation-id=pageFooterNextButton]:text-is('Submit')"
+def settle(page):
+    """Wait until a step has finished drawing, so none of it is skipped."""
+    if page.locator(STEP).count():
+        try: page.locator(CONTENT).first.wait_for(state="attached", timeout=15000)
+        except BrowserError: pass
+    last, same = None, 0
+    for _ in range(20):
+        try: now = page.evaluate("() => [document.body.innerText.length, document.querySelectorAll('input,select,textarea,button').length].join()")
+        except BrowserError: now = None
+        same = same + 1 if now and now == last else 0; last = now
+        if same >= 2: return
+        page.wait_for_timeout(400)
+
 def walk(page, j, p, saved, docs, store):
     """Fill each step until the final button shows. Never presses it. Returns (page, answers, problem, questions)."""
     used, last = {}, None
@@ -111,7 +126,7 @@ def walk(page, j, p, saved, docs, store):
                 if re.fullmatch(r"(upload|attach|add|select)( your)? (cv|resume|résumé)|lebenslauf hochladen", near, re.I) and not f.evaluate("e => e.files.length"):
                     f.set_input_files(docs["resume"]); used[near] = docs["resume"]; page.wait_for_timeout(7000); break
             sent_cv = True
-        root = root_of(page)
+        settle(page); root = root_of(page)
         got, missing = forms.fill(page, root, j, p, saved, docs, store)
         used.update(got)
         if missing: return page, used, "questions to answer", missing
@@ -119,7 +134,9 @@ def walk(page, j, p, saved, docs, store):
             root = root_of(page)
             if button(root, SUBMIT) or button(root, NEXT): break
             page.wait_for_timeout(1000)
-        if button(root, SUBMIT): return page, used, None, []
+        if button(root, SUBMIT):
+            mine = docs["resume"] and docs["resume"] != p.get("resume_file")  # made for this job: never send without it
+            return page, used, "the resume made for this job could not be attached" if mine and docs["resume"] not in used.values() else None, []
         nxt = button(root, NEXT)
         if not nxt: return page, used, "could not find the application form" if not used else "could not find the next button", []
         state = root.inner_text()

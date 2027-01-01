@@ -99,6 +99,22 @@ class Deep(unittest.TestCase):
         import tempfile, pathlib
         s = Store(pathlib.Path(tempfile.mkdtemp()) / "x.db"); self.addCleanup(s.db.close); s.passed_over(J(id="a:1"), "senior", "r1")
         self.assertTrue(s.knows("a:1", "r1")); self.assertFalse(s.knows("a:1", "r2")); self.assertFalse(s.knows("a:2", "r1")); self.assertNotEqual(match.rules(P), match.rules(dict(P, also_titles=["x"])))
+class Refused(unittest.TestCase):
+    def test_other_ways_to_write_it(self):
+        from jobpilot.forms import shorter
+        self.assertEqual([shorter(*x) for x in (("What is the expected CTC?", "12LPA"), ("Expected CTC", "1200000"), ("Expected CTC", "12"), ("Do you know Splunk?", "No, but I have used ELK"), ("Notice period", "Immediately"), ("Why us?", "Because"), ("Do you?", "No"), ("Any experience with Splunk?", "No"))],
+                         ["1200000", "12", None, "No", "0", None, None, "0"])
+    def test_linkedin_choices_and_bare_agreement(self):
+        from playwright.sync_api import sync_playwright
+        from jobpilot import forms
+        one = lambda w: f'<div role=radio aria-label="Night shift?"><input type=radio name=n><label></label><p>{w}</p></div>'
+        page = f"""<form><div><p>Night shift?*</p><fieldset role=radiogroup>{one('Yes')}{one('No')}</fieldset></div>
+          <div><label for=c>Expected CTC*</label><input id=c value="12LPA"><div>Invalid input</div><div>5/20</div></div>
+          <div><div>Acme Privacy Policy*</div><label><input type=checkbox required>I Agree</label></div></form>"""
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(channel="chrome", headless=True); g = b.new_page(); g.set_content(page)
+            f = {x["label"].strip("*"): x for x in g.locator("form").evaluate(forms.SCAN)}; b.close()
+        self.assertEqual((f["Night shift?"]["options"], f["Night shift?"]["required"]), (["Yes", "No"], True)); self.assertEqual((f["Expected CTC"]["bad"], f["Expected CTC"]["max"]), (True, 20)); self.assertIn("Acme Privacy Policy", f)
 class Gaps(unittest.TestCase):
     def test_years_in_title_and_guards(self):
         q = dict(P, also_titles=["security"])
@@ -114,6 +130,10 @@ class Gaps(unittest.TestCase):
         from jobpilot import forms
         f = dict(label="How many years of hands-on experience do you have with Splunk?", kind="text", required=True); old = tailor.years_of; self.addCleanup(setattr, tailor, "years_of", old); tailor.years_of = lambda *a: 5
         self.assertEqual([forms.resolve(f, J(), dict(P, years_experience=y), {}, "")[0] for y in ("0", "2")], ["0", "2"])
+    def test_office_and_shifts(self):
+        from jobpilot import forms
+        ask = ("Are you comfortable working in Night Shift?", "Are you willing to work in shift 1230-2130 Hrs?", "Are you comfortable working from our Pune office (Work From Office)?", "Are you willing to work from office? Our office is located in Gurgaon")
+        self.assertEqual([forms.from_profile(x, dict(P, onsite_ok="yes", shifts_ok="no")) for x in ask], ["no", "no", "yes", "yes"]); self.assertEqual([forms.from_profile(x, P) for x in ask], [None] * 4)
     def test_current_employee(self):
         from jobpilot import forms
         self.assertEqual(forms.employer_question("Are you a current employee of Acme Trials (if so, please apply through our internal site)?", dict(P, past_employers="Foo"), "Acme Trials"), "No")
