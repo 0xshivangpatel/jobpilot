@@ -35,7 +35,7 @@ Searching and applying to company sites happen in the background. A window opens
 
 ## While you are away
 
-`phone` walks you through making your own Telegram bot. After that, each LinkedIn-style application arrives as a message with the job, the answers and the letter. Tap **Send application** or **Skip**. Nothing goes out without your tap, and if the form has changed since you approved it, it asks again. Questions it cannot answer arrive there too. A tap sends the application even in practice mode.
+`phone` walks you through making your own Telegram bot. After that, each LinkedIn-style application arrives as a message with the job, the answers and the letter. Tap **Send application** or **Skip**. Nothing goes out without your tap, and if the form has changed since you approved it, it asks again. Questions it cannot answer are kept for `jobpilot answer`, or for the checklist Claude gives you; set `phone_questions: yes` to get them on Telegram as well. A tap sends the application even in practice mode.
 
 `schedule` keeps it running with no window while the computer is on and you are signed in to Windows. It never keeps the computer awake: after sleep or a new sign-in it picks up where it left off within about 5 minutes. The messages pass through Telegram, so Telegram can see them, including answers such as salary.
 

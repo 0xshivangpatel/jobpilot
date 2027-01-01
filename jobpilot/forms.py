@@ -73,7 +73,7 @@ def employer_question(label, p, company):
     """'Have you worked here / do you have family here?' Answered from the lists given in setup, when they were given."""
     from .store import company_key
     l = norm(label)
-    if re.search(r"(previously|ever|before|past).*(employed|worked|work)|(employed|worked).*(previously|before|past)", l) and re.search(r"\bhere\b|\bby\b|\bwith us\b|\bat\b|\bfor\b", l): key = "past_employers"
+    if re.search(r"(previously|ever|before|past).*(employed|worked|work)|(employed|worked).*(previously|before|past)|^(have|did) you (ever )?work(ed)?\b", l) and re.search(r"\bhere\b|\bby\b|\bwith us\b|\bat\b|\bfor\b", l): key = "past_employers"
     elif re.search(r"\b(relatives?|family)\b", l) and re.search(r"work|employ", l): key = "relatives"
     else: return None
     # Only when the question is about this company, not e.g. "worked for a government" or "a competitor".
@@ -100,6 +100,9 @@ def from_profile(label, p):
         (r"^(portfolio|website|personal website)( url| link)?$|^other website$", p.get("portfolio")),
         (r"^(current )?(location|city)( city)?$|^where are you (currently )?(based|located)|^city of residence$|^(wohnort|stadt|ort)$", p["city"]),
         (r"^country( of residence)?$|^land$", p["country"]),
+        (r"^(street |home |current |mailing )?address( line)?( 1)?$", p.get("address")),
+        (r"^(state|province|state province|state or province|state region|region)$", p.get("state")),
+        (r"^(postal|zip|pin|post)( ?code)?$|^(zip|pin) postal code$|^postal zip code$", p.get("postal_code")),
         (r"notice period|kündigungsfrist", p.get("notice_period")),
         (r"(current|present) (annual |yearly )?(salary|ctc|compensation)", p.get("current_salary")),
         (r"(expected|desired) (annual |yearly )?(salary|ctc|compensation)|(salary|compensation) expectation|gehaltsvorstellung|gehaltswunsch", p.get("expected_salary")),

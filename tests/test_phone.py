@@ -42,7 +42,8 @@ class PhoneMore(Phone):
     def test_skip(self):
         self.start("/easy"); tap(self.offers()[0], 1); listen(self.store); self.assertEqual((site.SENT, self.store.get("linkedin:/easy")["status"]), ([], "skipped"))
     def test_question_answered_by_phone(self):
-        self.assertEqual(self.start("/gh-question", "lever")[0], "needs_you"); q = next(m for m in OUT if "relative" in m["text"] and "reply_markup" in m)
+        self.assertEqual(self.start("/gh-question", "lever")[0], "needs_you"); self.assertFalse([m for m in OUT if "relative" in m["text"] and "reply_markup" in m], "off unless asked for")
+        self.p["phone_questions"] = "yes"; config.save("profile.yaml", self.p); app.run(self.p, self.store); q = next(m for m in OUT if "relative" in m["text"] and "reply_markup" in m)
         tap(q, 2); listen(self.store); app.run(self.p, self.store); self.assertEqual(self.store.get("lever:/gh-question")["status"], "applied"); self.assertEqual(self.sent("/gh-question")["combo"][-1], "No")
     def test_pairing_needs_the_code(self):
         (config.DATA / "phone.yaml").write_text(""); came(message=dict(text="hello", chat=dict(id=5, type="private"))); phone.pair(ask=lambda _: "t", tries=1); self.assertFalse(phone.ready())

@@ -15,6 +15,7 @@ DEFAULT_MODES = {"greenhouse": "auto", "lever": "auto", "ashby": "auto", "person
 
 QUESTIONS = [  # key, question, default
     ("full_name", "Full name", ""), ("email", "Email", ""), ("phone", "Phone with country code", ""),
+    ("address", "Street address (used only where a form asks)", ""), ("state", "State or region", ""), ("postal_code", "Postal code", ""),
     ("city", "City you live in", ""), ("country", "Country to search in", "India"),
     ("locations", "Preferred cities or states, comma separated (or 'any')", "any"),
     ("roles", "Target job titles, comma separated", ""),
@@ -40,6 +41,7 @@ QUESTIONS = [  # key, question, default
     ("make_accounts", "Create accounts on employer sites when needed, with passwords made by your Bitwarden or Vaultwarden? yes/no", "no"),
     ("accept_terms", "Accept an employer site's terms for you when creating that account? yes/no", "no"),
     ("tailor", "Apply only when the resume could be tailored to the job? always = wait if it cannot / when possible", "when possible"),
+    ("phone_questions", "Ask unanswered form questions on Telegram too? yes/no (no = only applications go there; answer with: jobpilot answer)", "no"),
     ("accept_privacy", "Tick required privacy/data-processing boxes for you? yes/no", "no"),
 ]
 LISTS = {"locations", "roles", "workplace", "employment", "languages"}

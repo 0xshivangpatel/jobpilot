@@ -58,6 +58,12 @@ class Tailor(unittest.TestCase):
         self.assertEqual(r["skills"], ["Go", "Python", "SQL"]); self.assertEqual(r["experience"][0]["bullets"], ["two", "one"]); self.assertEqual(letter, "Dear Acme, I want the Software Engineer job.")
     def test_invented_number_in_answer(self):
         tailor.ask_model = lambda p: dict(answer="I have 7 years"); self.assertIsNone(tailor.draft_answer("Why you?", None, J(), P))
+class Address(unittest.TestCase):
+    def test_parts(self):
+        from jobpilot import forms
+        q = dict(P, address="1 Main St", state="Goa", postal_code="403001", past_employers="Foo")
+        self.assertEqual([forms.from_profile(x, q) for x in ("Address Line 1", "State", "Postal Code", "Address Line 2")], ["1 Main St", "Goa", "403001", None])
+        self.assertEqual(forms.employer_question("Have you worked at Acme as an Employee, Consultant or Contractor?", q, "Acme"), "No")
 class Wide(unittest.TestCase):
     def test_years_in_words(self): self.assertEqual(match.years_needed("Three plus years of experience in security"), 3); self.assertEqual(match.years_needed("one to two years of experience"), 1)
     def test_also_and_exclude(self):

@@ -129,7 +129,7 @@ def run(p, store, away=False):
         finally: pdf_browser.close()
         c = dashboard.counts(store); dashboard.build(store)
         text = f"{c['today']} sent today, {len(waiting)} waiting for your click, {c['needs_you']} need you."
-        if store.questions(): text += f" {len(store.questions())} questions to answer."
+        if store.questions() and not (away and phone.ready() and p.get("phone_questions", "no").lower() != "yes"): text += f" {len(store.questions())} questions to answer."
         if away and phone.ready(): tell(store, text)
         else: dashboard.notify("Job applications", text)
     if waiting and not away:  # someone is here: now open a window
@@ -148,11 +148,12 @@ def offer_by_phone(p, store, ctx, pdf, jobs, most=5):
 
 def tell(store, text):
     if tailor._down: text += f"\n\nApplications are waiting because resumes cannot be tailored: {tailor._down}"
-    phone.ask_questions(store)
+    ask = config.load("profile.yaml", {}).get("phone_questions", "no").lower() == "yes"
+    if ask: phone.ask_questions(store)
     hand = [r for r in store.by_status("needs_you") if not r["reason"].startswith("questions") and not (r["reason"] or "").endswith("(told)")]
     for r in hand: store.set(r["id"], reason=r["reason"] + " (told)")
     if hand: text += "\n\nThese need to be finished by hand:\n" + "\n".join(f"{r['title']}, {r['company']}: {r['reason']}\n{r['url']}" for r in hand[:8])
-    if hand or store.questions() or store.sent_today(): phone.say(text)
+    if hand or ask and store.questions() or tailor._down: phone.say(text)
 
 def send_approved(job_id, approved):
     """One approved application: fill it in again and send only if it still says exactly what was approved."""
@@ -236,8 +237,11 @@ def away(hours, once=False):
     store = Store()
     if recover(store): config.save("away.yaml", {**config.load("away.yaml", {}), "unfinished": True, "tries": 1})
     store.db.close()
+    code = lambda: max(f.stat().st_mtime for f in (config.ROOT / "jobpilot").glob("*.py"))
+    started = code()
     while True:
         try:
+            if code() != started: return note("updated: starting again with the new version")  # the schedule restarts it
             due_run(hours, note)
             if phone.ready():
                 store = Store()

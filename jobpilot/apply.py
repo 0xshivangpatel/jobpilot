@@ -40,7 +40,9 @@ def root_of(page):
 
 def button(root, rx):
     b = root.get_by_role("button", name=rx)
-    return next((b.nth(i) for i in range(b.count()) if b.nth(i).is_visible() and b.nth(i).is_enabled()), None)
+    found = [b.nth(i) for i in range(b.count()) if b.nth(i).is_visible() and b.nth(i).is_enabled()]
+    # Real buttons first: progress bars also draw their step names as "buttons".
+    return next((x for x in found if x.evaluate("e => /^(BUTTON|INPUT)$/.test(e.tagName)")), found[0] if found else None)
 
 DECLINE = re.compile(r"^\s*(reject( all)?( cookies)?|decline( all)?( cookies)?|refuse( all)?|(only|use|accept)? ?(strictly )?necessary( cookies)?( only)?|alle ablehnen|ablehnen|nur notwendige.*)\s*$", re.I)
 MANUAL = re.compile(r"^\s*(apply manually|manually apply|manuell bewerben)\s*$", re.I)
