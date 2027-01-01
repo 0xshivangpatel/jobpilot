@@ -1,5 +1,5 @@
 """Read a form, work out each answer, fill it in. Unknown required questions are returned, never guessed."""
-import os, re
+import os, re, unicodedata
 from . import config, tailor
 from .store import norm
 
@@ -124,6 +124,8 @@ def from_profile(label, p):
             return val
     return None
 
+def plain(s): return norm("".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c)))  # Rajasthān = Rajasthan
+
 def pick(value, options):
     """The option that means the same as value, or None."""
     v = norm(value); opts = [(o, {"ja": "yes", "nein": "no"}.get(norm(o), norm(o))) for o in options]
@@ -131,6 +133,7 @@ def pick(value, options):
         if n == v: return o
     hits = [o for o, n in opts if v and (n.startswith(v + " ") or v.startswith(n + " ") and n not in ("yes", "no"))]
     if not hits and len(v) > 4: hits = [o for o, n in opts if re.search(rf"\b{re.escape(v)}\b", n) and not re.search(r"\bnot?\b", n)]  # "Cell / Mobile"
+    if not hits: hits = [o for o in options if plain(o) == plain(str(value))]
     return hits[0] if len(hits) == 1 else None
 
 KINDS = [("doctor", r"doctor|ph\.? ?d"), ("master", r"master|m\.? ?tech|m\.? ?sc|mba"), ("bachelor", r"bachelor|b\.? ?tech|b\.? ?sc|b\.? ?e\b"), ("diploma", r"diploma"), ("certificate", r"certificat")]

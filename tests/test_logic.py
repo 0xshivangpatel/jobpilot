@@ -59,6 +59,9 @@ class Tailor(unittest.TestCase):
     def test_invented_number_in_answer(self):
         tailor.ask_model = lambda p: dict(answer="I have 7 years"); self.assertIsNone(tailor.draft_answer("Why you?", None, J(), P))
 class Address(unittest.TestCase):
+    def test_accents(self):
+        from jobpilot import forms
+        self.assertEqual(forms.pick("Rajasthan", ["Goa", "Rajasthān"]), "Rajasthān"); self.assertIsNone(forms.pick("Rajasthan", ["Goa", "Kerala"]))
     def test_parts(self):
         from jobpilot import forms
         q = dict(P, address="1 Main St", state="Goa", postal_code="403001", past_employers="Foo")
