@@ -95,6 +95,28 @@ class Deep(unittest.TestCase):
         got, err = sources.browse(ctx, dict(P, roles=["SOC Analyst"], searches=["cyber"], locations=["any"], country="India"), "linkedin", 24, known=lambda id: id == "linkedin:1001", wrong_level=lambda t: "Senior" in t)
         self.assertIsNone(err); self.assertEqual(len(got), 40); self.assertNotIn("linkedin:1001", [j["id"] for j in got]); self.assertEqual(got[0]["location"], "Vadodara, India")
         self.assertEqual(len([u for u in pg.went if "start=" in u]), 3); self.assertIn("keywords=cyber&", pg.went[0])
+    def test_similar_jobs_under_the_same_rules(self):
+        pg = FakePage(); ctx = type("C", (), {"new_page": lambda s: pg})(); old = sources.read_posting; self.addCleanup(lambda: setattr(sources, "read_posting", old))
+        pg.mouse = type("M", (), {"move": lambda *a: None, "wheel": lambda *a: None})(); base = "https://www.linkedin.com/jobs/search-results/?origin=JOB_DETAILS_SIMILAR_JOBS&currentJobId="; n = [5000]; old_one = []
+        def cards(js):
+            if "/view/77/" in pg.url: return [(base + "1&geoId=102713980", "SOC Analyst (Verified job)\nAcme\nPosted 3 days ago"), (base + "2", "Senior SOC Analyst\nAcme"), (base + "3", "SOC Analyst\nAcme\n1 week ago"), (base + "1000", "Cyber Analyst")]
+            n[0] += 1; return [(f"{base}{n[0]}", "Cyber Analyst\nAcme\n2 days ago")]
+        pg.evaluate = cards; sources.read_posting = lambda page, site, k, url: {"id": f"linkedin:{k}", "location": "Vadodara", "posted": None if k == "5001" and old_one else time.time() - 86400}
+        go = lambda **k: sources.browse(ctx, dict(P, roles=[], searches=["cyber"], locations=["any"], country="India"), "linkedin", 24, limit=3, known=lambda id: id == "linkedin:9", wrong_level=lambda t: "Senior" in t, **k)[0]
+        got = go(seeds=["77"], extra=["8", "9"], more=2); self.assertEqual([j["id"] for j in got], [f"linkedin:{i}" for i in (1001, 1002, 1003, 8, 1)])
+        self.assertEqual([j["location"] for j in got][-2:], ["Vadodara", "Vadodara, India"], "only lists limited to the country count as being there")
+        got = go(fits=lambda j: j["id"] == "linkedin:1002", more=5); self.assertEqual([j["id"] for j in got][3:], ["linkedin:5001"])
+        n[0] = 5000; old_one.append(1); self.assertEqual(len(go(fits=lambda j: j["id"] == "linkedin:1002", more=5)), 3, "no date, no visit wasted on it")
+    def test_reposted_and_crowded(self):
+        class Pg:
+            def __init__(self, line): self.line = line
+            def eval_on_selector_all(self, *a): return []
+            def locator(self, *a): return type("L", (), {"count": lambda s: 1})()
+            def inner_text(self, *a): return f"Acme\nSOC Analyst\n{self.line}\nAbout the job\nWatch alerts."
+            def title(self): return "SOC Analyst | Acme | LinkedIn"
+        read = lambda line: match.check(sources.read_posting(Pg(line), "linkedin", "1", "u"), dict(P, roles=["SOC Analyst"], locations=["any"], max_age_days=14))[1]
+        self.assertIn("reposted", read("Pune, India · Reposted 2 days ago · Over 100 applicants")); self.assertIsNone(read("Pune, India · Reposted 2 days ago · 14 applicants")); self.assertIsNone(read("Pune, India · 2 days ago · Over 100 people clicked apply"))
+        self.assertEqual(read("Pune, India · 2 weeks ago · 14 applicants"), "too old"); self.assertIsNone(read("Pune, India · 1 week ago · 14 applicants"))
     def test_turned_down_jobs_are_remembered(self):
         import tempfile, pathlib
         s = Store(pathlib.Path(tempfile.mkdtemp()) / "x.db"); self.addCleanup(s.db.close); s.passed_over(J(id="a:1"), "senior", "r1")

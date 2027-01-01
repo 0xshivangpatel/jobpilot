@@ -145,9 +145,25 @@ def turns(p, per=8):
     if n > per: titles = [titles[(turn + i) % n] for i in range(per)]
     return [(w, True) for w in p.get("searches") or []] + [(t, False) for t in titles], 24 * -(-n // per) if n > per else 0
 
-def browse(ctx, p, site, hours=24, limit=None, known=lambda id: False, wrong_level=lambda title: False, between=lambda: None):
-    """List results at a normal pace, then open the new ones. Stops if the site asks for a login or a check."""
-    limit = limit or (40 if site == "linkedin" else 20)
+# "More jobs" at the foot of a LinkedIn posting: recent ones that the searches did not turn up.
+SIMILAR = """() => [...document.querySelectorAll('a[href*="JOB_DETAILS_SIMILAR"]')].map(a => [a.href, a.innerText || ''])"""
+SIMILAR_DAYS = 7  # only recent ones are worth the visit
+def similar(page, p):
+    """[(job id, title, True if LinkedIn limited the list to the person's country)], leaving out what is a week old or more."""
+    for _ in range(3): page.mouse.move(600, 500); page.mouse.wheel(0, 3000); page.wait_for_timeout(500)  # drawn only when scrolled to
+    try: page.wait_for_function("() => document.querySelector('a[href*=JOB_DETAILS_SIMILAR]')", timeout=3000)
+    except Exception: return []
+    out, geo = [], GEO.get(p["country"].lower())
+    for href, label in page.evaluate(SIMILAR):
+        m = re.search(r"[?&]currentJobId=(\d+)", href); when = posted_from(label)
+        if not m or when and time.time() - when > SIMILAR_DAYS * 86400 - 60: continue
+        out.append((m[1], re.sub(r"\s*\(Verified job\)", "", label.strip().split("\n")[0]), bool(geo and f"geoId={geo}" in href)))
+    return out
+
+def browse(ctx, p, site, hours=24, limit=None, known=lambda id: False, wrong_level=lambda title: False, between=lambda: None, fits=lambda j: False, seeds=(), extra=(), more=15):
+    """List results at a normal pace, then open the new ones. Stops if the site asks for a login or a check.
+    On LinkedIn it then opens up to `more` of the similar jobs shown under postings that fit, under `seeds` (jobs found earlier), and those in `extra`."""
+    limit = limit if limit is not None else (40 if site == "linkedin" else 20)
     page, out, found, seen, unread = ctx.new_page(), [], {}, set(), 0
     try:
         searches, least = turns(p); hours = max(hours, least)
@@ -169,7 +185,21 @@ def browse(ctx, p, site, hours=24, limit=None, known=lambda id: False, wrong_lev
                     if not known(f"{site}:{k}") and not wrong_level(label): found[k] = href
                 if not fresh: break
         if not seen: return out, f"{site}: no results could be read"
-        for k, href in list(found.items())[:limit]:
+        todo, alike, here = list(found.items())[:limit], [], set()
+        def look():
+            for k, title, home in similar(page, p):
+                if k in seen: continue
+                seen.add(k)
+                if not known(f"{site}:{k}") and not wrong_level(title): alike.append(k); home and here.add(k)
+        if site == "linkedin":
+            alike += [k for k in extra if k not in seen and not known(f"{site}:{k}")]; seen.update(extra)
+            for k in seeds:
+                between(); page.goto(f"https://www.linkedin.com/jobs/view/{k}/", wait_until="domcontentloaded"); page.wait_for_timeout(2500)
+                if signed_out(page): return out, f"{site}: signed out part way"
+                look()
+        opened = 0
+        while todo or alike and opened < more:
+            k, href = todo.pop(0) if todo else (alike.pop(0), None); opened += href is None
             url = f"https://www.linkedin.com/jobs/view/{k}/" if site == "linkedin" else href
             between(); page.goto(url, wait_until="domcontentloaded"); page.wait_for_timeout(2500)
             if signed_out(page): return out, f"{site}: signed out part way"
@@ -178,8 +208,12 @@ def browse(ctx, p, site, hours=24, limit=None, known=lambda id: False, wrong_lev
                 except Exception: pass
             j = read_posting(page, site, k, url)
             unread += not j
-            if j: j["location"] = at_home(j["location"], p["country"]); out.append(j)
-        print(f"  {site}: {len(seen)} listed, {len(found)} new, {min(len(found), limit)} opened")
+            if not j: continue
+            if not href and (not j.get("posted") or time.time() - j["posted"] > SIMILAR_DAYS * 86400 - 60): continue
+            if href or k in here: j["location"] = at_home(j["location"], p["country"])
+            out.append(j)
+            if site == "linkedin" and fits(j): look()
+        print(f"  {site}: {len(seen)} listed, {len(found)} new, {min(len(found), limit)} opened" + (f", {opened} similar ones too" if opened else ""))
         return out, f"{site}: {unread} job pages could not be read, possibly blocked" if unread else None
     except Exception as e: return out, f"{site}: {str(e).splitlines()[0]}"
     finally: page.close()
@@ -229,5 +263,7 @@ def read_posting(page, site, k, url):
     top = body[:1500]
     m = re.search(r"([^\n·]+?)\s*·[^\n]*\bago\b", top)
     desc = re.split(r"\n(?:Set alert for similar jobs|About the company|More jobs)\b", body.split("About the job\n", 1)[-1])[0]
-    return job(site, k, company, name, m[1] if m else "", url, desc[:15000], posted_from(top), workplace=" ".join(re.findall(r"\b(Remote|Hybrid|On-site)\b", top)[:1]),
-               employment=" ".join(re.findall(r"\b(Full-time|Part-time|Internship|Contract)\b", top)[:1]))
+    # LinkedIn never counts past "Over 100". With "Reposted" it means a job that has been open, and filling up, for longer than its date says.
+    worn = site == "linkedin" and bool(re.search(r"\bReposted\b[^\n]*\bago\b[^\n]*\bOver 100\b", top))
+    return dict(worn=worn, **job(site, k, company, name, m[1] if m else "", url, desc[:15000], posted_from(top), workplace=" ".join(re.findall(r"\b(Remote|Hybrid|On-site)\b", top)[:1]),
+               employment=" ".join(re.findall(r"\b(Full-time|Part-time|Internship|Contract)\b", top)[:1])))

@@ -45,8 +45,14 @@ def find(p, store, ctx, between=lambda: None):
     last = state.get("last_search", 0)
     hours = min(720, max(6, round((time.time() - last) / 3600) + 1)) if last else 168
     rules = match.rules(p); opened = set()
+    fits = lambda j: match.check(j, p)[0] is not None
+    # Jobs similar to the best ones found so far: a few of those are looked at on every run, each only once.
+    used = state.get("seeds", []); best = sorted(store.by_status("applied", "ready", "queued"), key=lambda r: (r["status"] == "queued", -(r["score"] or 0)))
+    seeds = [k for k in (r["id"].split(":", 1)[-1] for r in best if r["site"] == "linkedin") if k.isdigit() and k not in used][:5]
+    more = config.DATA / "more_jobs.txt"; extra = list(dict.fromkeys(re.findall(r"/jobs/view/(?:[^/?\s]*-)?(\d+)", more.read_text(encoding="utf8"))))[:30] if more.exists() else []
     for s in sites(p):
-        got, err = sources.browse(ctx, p, s, hours, known=lambda id: store.knows(id, rules), wrong_level=lambda t: bool(t.strip()) and (match.wrong_level(t, p) or match.off_topic(t, p)), between=between)
+        got, err = sources.browse(ctx, p, s, hours, known=lambda id: store.knows(id, rules), wrong_level=lambda t: bool(t.strip()) and (match.wrong_level(t, p) or match.off_topic(t, p)), between=between, **(dict(fits=fits, seeds=seeds, extra=extra) if s == "linkedin" else {}))
+        if s == "linkedin" and (not err or "could not be read" in err): used = (used + seeds)[-500:]; more.unlink(missing_ok=True)
         jobs += got; opened |= {j["id"] for j in got}
         if err: errors.append(err)
     new = 0
@@ -57,7 +63,7 @@ def find(p, store, ctx, between=lambda: None):
             except (OSError, ValueError) as e: errors.append(f"{j['company']}: {e}"); continue
         if score is None and j["id"] in opened: store.passed_over(j, why, rules)
         if score is not None: new += store.add(dict(j, score=score, status="queued", reason=""))
-    config.save("state.yaml", {"last_search": time.time(), "turn": p["_turn"] + 1})
+    config.save("state.yaml", {"last_search": time.time(), "turn": p["_turn"] + 1, "seeds": used})
     for e in errors: print("  note:", e)
     print(f"Checked {len(jobs)} postings, {new} new ones fit."); return new
 

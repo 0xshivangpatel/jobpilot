@@ -93,7 +93,7 @@ def setup(ask=input):
     letter = ask(f"Path to sample cover letter [{old.get('letter_file','')}]: ").strip().strip('"') or old.get("letter_file", "")
     p["resume_file"], p["letter_file"] = resume, letter
     p.setdefault("live", False); p.setdefault("daily_limit", 25); p.setdefault("linkedin_daily_limit", 10)
-    p.setdefault("max_age_days", 30); p.setdefault("modes", dict(DEFAULT_MODES))
+    p.setdefault("max_age_days", 14); p.setdefault("modes", dict(DEFAULT_MODES))
     save("profile.yaml", p)
     if resume: (DATA / "resume.txt").write_text(read_document(resume), encoding="utf8")
     if letter: (DATA / "letter.txt").write_text(read_document(letter), encoding="utf8")

@@ -63,6 +63,8 @@ With Claude signed in (`claude auth login`), the summary, bullets, skill order a
 
 `roles` are the titles it searches for. A list longer than 8 is spread over several runs. In `data/profile.yaml`, `searches` are broad words (such as `cyber`) searched on every run, several pages deep, `also_titles` are words that make any title count (such as `cyber`), and `exclude` are themes to leave out (such as `cctv`).
 
+On LinkedIn it also opens up to 15 a run of the similar jobs shown under postings that fit, if they are less than a week old. LinkedIn links saved in `data/more_jobs.txt` are looked at on the next run too. All of them have to pass the same checks.
+
 ## Schools on long forms
 
 Some employers ask for the degree of each school. Add them to `data/profile.yaml` and they are filled in:
@@ -89,7 +91,7 @@ India, Germany, the US, the UK and Canada have local settings. Other countries u
 
 ## How it decides
 
-- **Order:** under 6 hours old first, then 24 hours, 3, 7 and 30 days. How well a job fits only orders jobs within a group.
+- **Order:** under 6 hours old first, then 24 hours, 3 and 7 days, then up to two weeks. Anything older is left out (`max_age_days` in `data/profile.yaml`), and so are LinkedIn jobs that were reposted and already have over 100 applicants. How well a job fits only orders jobs within a group.
 - **Level:** junior means no senior or mid titles, and no postings asking for more than 2 years.
 - **Language:** postings written in German, or asking for fluent German, are skipped unless you list German.
 - **Unclear details** are let through rather than dropped.

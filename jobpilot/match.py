@@ -103,7 +103,8 @@ def check(j, p):
     if got and not got & {e.lower() for e in p["employment"]}: return None, "/".join(sorted(got))
 
     age = (time.time() - j["posted"]) / 3600 if j["posted"] else 72
-    if age > float(p.get("max_age_days", 30)) * 24: return None, "too old"
+    if age > float(p.get("max_age_days", 14)) * 24: return None, "too old"
+    if j.get("worn"): return None, "reposted, and over 100 people have applied"
     # Freshness decides the group; fit only orders jobs inside a group.
     tier = next(s for h, s in ((6, 600), (24, 500), (72, 400), (168, 300), (720, 200), (1e9, 100)) if age <= h)
     fit = 40 * (lv == want) + 20 * (yrs is not None) + 20 * here + 10 * bool(cities and in_place(loc, cities))
