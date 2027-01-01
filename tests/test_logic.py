@@ -104,6 +104,16 @@ class Gaps(unittest.TestCase):
         q = dict(P, also_titles=["security"])
         self.assertEqual(match.check(J("Cyber Security Specialist (6- 10 Years)"), q)[1], "asks for 6 years"); self.assertIsNotNone(match.check(J("Security Analyst (0-2 Years)"), q)[0])
         self.assertEqual(match.check(J("Security Professional", "Guard the gate and check visitors. " * 20), q)[1], "not computer security")
+    def test_needing_a_permit_is_not_having_one(self):
+        from jobpilot import forms
+        q = dict(P, work_authorized="yes", needs_sponsorship="no", city="Pune", state="Maharashtra")
+        need = "Do you, now or in the future, require a work permit, visa, or additional right to work support for the country where you are applying to work?"
+        self.assertEqual([forms.from_profile(x, q) for x in (need, "Do you have the legal right to work in the country where you are applying to work?", "Do you need a visa?", "Will you require sponsorship?", "Are you authorized to work in India?")], ["no", "yes", "no", "no", "yes"])
+        self.assertEqual(forms.from_profile("In what city and state is your primary residence? (e.g. San Jose, CA)", q), "Pune, Maharashtra")
+    def test_years_never_exceed_the_total(self):
+        from jobpilot import forms
+        f = dict(label="How many years of hands-on experience do you have with Splunk?", kind="text", required=True); old = tailor.years_of; self.addCleanup(setattr, tailor, "years_of", old); tailor.years_of = lambda *a: 5
+        self.assertEqual([forms.resolve(f, J(), dict(P, years_experience=y), {}, "")[0] for y in ("0", "2")], ["0", "2"])
     def test_current_employee(self):
         from jobpilot import forms
         self.assertEqual(forms.employer_question("Are you a current employee of Acme Trials (if so, please apply through our internal site)?", dict(P, past_employers="Foo"), "Acme Trials"), "No")

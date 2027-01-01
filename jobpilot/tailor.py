@@ -148,6 +148,12 @@ def tailor(j, p):
     if not good or len(changes) in bad: return base, letter_from_sample(j, p), "letter draft failed the fact check"
     return base, letter, "tailored"
 
+def years_of(question, j, p):
+    """Whole years the resume shows for what the question names, or None."""
+    try: n = ask_model(f"<resume>{read('resume.txt')}</resume>\n{job_text(j)}\n<question>{question}</question>\nCount only what the resume shows, rounded down. Return {{\"years\": whole number}} or {{\"years\": null}} if it cannot be told.").get("years")
+    except Unavailable: return None
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
+
 def draft_answer(question, options, j, p):
     """An answer to an open question, or None when the resume does not support one."""
     safe = {k: p.get(k) for k in ("city", "country", "roles", "years_experience")}

@@ -67,7 +67,7 @@ def clean_label(l): return re.sub(r"\s*([*✱]|\(required\)|\(optional\)|\(erfor
 # Questions whose answer is a statement about the person or a legal declaration. Only the user can answer these.
 PERSONAL = (r"gender|\brace\b|ethnic|veteran|disab|religio|orientation|pronoun|caste|marital|date of birth|\bage\b|nationality|citizen|"
             r"consent|agree|certif|declare|acknowledge|criminal|convict|background (check|verif)|relative|family member|previously (been )?(employed|worked|applied)|"
-            r"non.?compete|passport|aadhaar|\bpan\b|social security|bond|salary|ctc|compensation|notice period|sponsor|visa|authori[sz]ed|relocat|when can you|start date|referr|geschlecht|staatsang|behinder|einwillig|zustimm|arbeitserlaubnis|aufenthalt|gehalt|kündigungsfrist|geburt|eintritt|verfügbar ab|umzug")
+            r"government (employee|official)|conflict of interest|restrictive covenant|non.?compete|passport|aadhaar|\bpan\b|social security|bond|salary|ctc|compensation|notice period|sponsor|visa|authori[sz]ed|relocat|when can you|start date|referr|geschlecht|staatsang|behinder|einwillig|zustimm|arbeitserlaubnis|aufenthalt|gehalt|kündigungsfrist|geburt|eintritt|verfügbar ab|umzug")
 
 def employer_question(label, p, company):
     """'Have you worked here / do you have family here?' Answered from the lists given in setup, when they were given."""
@@ -98,7 +98,8 @@ def from_profile(label, p):
         (r"^(phone )?(device|phone) type$", "Mobile"),
         (r"^linkedin( profile)?( url| link)?( url| link)?$", p.get("linkedin")), (r"^github( profile)?( url| link)?$", p.get("github")),
         (r"^(portfolio|website|personal website)( url| link)?$|^other website$", p.get("portfolio")),
-        (r"^(current )?(location|city)( city)?$|^where are you (currently )?(based|located)|^city of residence$|^(wohnort|stadt|ort)$", p["city"]),
+        (r"^(current )?(location|city)( city)?$|^where are you (currently )?(based|located)|^city of residence$|^current location no location found|^(wohnort|stadt|ort)$", p["city"]),
+        (r"\bcity and state\b.*(residence|live|located|based)|(live|located|based|reside).*\bcity and state\b", ", ".join(x for x in (p["city"], p.get("state")) if x)),
         (r"^country( of residence)?$|^land$", p["country"]),
         (r"^(street |home |current |mailing )?address( line)?( 1)?$", p.get("address")),
         (r"^(state|province|state province|state or province|state region|region)$", p.get("state")),
@@ -107,7 +108,8 @@ def from_profile(label, p):
         (r"(current|present) (annual |yearly |fixed |total |gross )*(salary|ctc|compensation)", p.get("current_salary")),
         (r"(expected|desired) (annual |yearly |fixed |total |gross )*(salary|ctc|compensation)|(salary|compensation) expectation|gehaltsvorstellung|gehaltswunsch", p.get("expected_salary")),
         (r"^(total |how many )?(years of )(total )?(work |professional |relevant )?experience( do you have)?$|^total (work )?experience( in years)?$|^(please (select|enter) )?(your )?total years of (professional |work )?experience$", p.get("years_experience")),
-        (r"sponsor", None if foreign else p.get("needs_sponsorship")),
+        # "Will you need a permit/visa/support?" is the opposite of "may you work here?", so it is looked for first.
+        (r"sponsor|\b(require|need)\b.{0,60}\b(visa|work permit|permit|right to work|work authori[sz]ation|immigration)\b", None if foreign else p.get("needs_sponsorship")),
         (r"(legally )?(authori[sz]ed|eligible|permitted|right) to work|work authori[sz]ation|arbeitserlaubnis", None if foreign else p.get("work_authorized")),
         (r"(willing|ready|able|comfortable) to relocate|open to relocat|umzugsbereit", p.get("relocate")),
         (r"^(current|present|most recent)( or (last|previous))? (company|employer|organi[sz]ation)( name)?$", p.get("current_company")),
@@ -172,6 +174,11 @@ def resolve(f, j, p, saved, letter):
     if v: return (pick(v, opts) if opts else v, "setup")
     if f["kind"] == "text" and re.search(r"cover letter|anschreiben|motivationsschreiben", label, re.I): return (letter or None, "cover letter")
     if re.search(PERSONAL, label, re.I) or not label: return None, None
+    if re.search(r"^(how many|number of|total) (years|yrs)\b|\byears of .*experience\b", label, re.I) and not opts and (f["kind"] == "number" or f["kind"] == "text" and not f.get("long")):
+        try: most = int(float(p.get("years_experience") or 0))
+        except ValueError: return None, None
+        a = tailor.years_of(label, j, p) if most else 0  # experience with one thing cannot exceed the total
+        return (str(min(a, most)), "your total experience" if not most else "counted from your resume") if a is not None else (None, None)
     if f["required"] and f["kind"] in ("text", "select", "radio", "combo"):
         a = tailor.draft_answer(label, opts, j, p)
         if a: return a, "drafted from your resume"
