@@ -88,6 +88,30 @@ class FakePage:
         n = int((re.search(r"start=(\d+)", self.url) or [0, 0])[1]); return [] if n >= 75 else [(f"https://www.linkedin.com/jobs/view/{1000 + n + i}/", "Senior X" if i == 0 else "Cyber Analyst") for i in range(25)]
     def inner_text(self, sel): return ""
 
+class Projects(unittest.TestCase):
+    def test_own_projects_reach_the_letter_only(self):
+        import io, urllib.request
+        repos = [dict(name=n, full_name=f"asha/{n}", fork=n == "forked", private=False, description=None) for n in ("NightOwl", "jobpilot", "forked", "toy")]; asked = []
+        def web(req, timeout): asked.append(req.full_url); return io.BytesIO(json.dumps(repos).encode() if "/users/" in req.full_url else b"# NightOwl\n![x](y)\nA forensics tool that parses Windows event logs.\n```\nrun --fast\n```")
+        real = urllib.request.urlopen; self.addCleanup(setattr, urllib.request, "urlopen", real); urllib.request.urlopen = web
+        self.addCleanup(lambda: [(config.DATA / f).unlink(missing_ok=True) for f in ("projects.json", "resume.json", "resume.txt")]); p = dict(P, github="https://github.com/asha/", projects_leave_out=["Toy"])
+        got = tailor.projects(p); self.assertEqual([x["name"] for x in got], ["NightOwl"]); self.assertEqual(got[0]["about"], "NightOwl A forensics tool that parses Windows event logs."); self.assertFalse([u for u in asked if "forked" in u]); n = len(asked)
+        tailor.projects(p); self.assertEqual(len(asked), n, "once a week is enough"); self.assertEqual(tailor.projects(dict(P, github="")), [])
+        (config.DATA / "resume.json").write_text(json.dumps(dict(summary="I watch alerts.", experience=[dict(title="A", bullets=["Watched alerts"])], skills=["SQL"])), encoding="utf8"); seen = []
+        old = tailor.ask_model; self.addCleanup(setattr, tailor, "ask_model", old); text = "I built NightOwl, which parses Windows event logs (github.com/asha/NightOwl)."
+        def model(q): seen.append(q); return dict(fail=[]) if "<lines>" in q else dict(summary="I watch alerts with NightOwl.", bullets=[[dict(i=0, text="Watched Windows alerts")]], letter=text)
+        tailor.ask_model = model; r, letter, note = tailor.tailor(J(), p)
+        self.assertEqual((letter, note, r["summary"], r["experience"][0]["bullets"]), (text, "tailored", "I watch alerts.", ["Watched alerts"])); self.assertIn("<projects>", seen[0]); self.assertIn("count for nothing", seen[1])
+        base = dict(summary="I watch alerts.", projects=[dict(title="Scripts", bullets=["x"]), dict(title="NightOwl (GitHub)", bullets=["y"])], skills=["SQL"]); (config.DATA / "resume.json").write_text(json.dumps(base), encoding="utf8")
+        r = tailor.tailor(J(), dict(p, projects_first=["nightowl"]))[0]; self.assertEqual(r["projects"][0]["title"], "NightOwl (GitHub)"); self.assertIn('<a href="https://github.com/asha/NightOwl">GitHub</a>', tailor.resume_html(r, {"project nightowl": "github.com/asha/NightOwl"}))
+        text = "I built NightOwl, which stops Ransomware."; self.assertNotEqual(tailor.tailor(J(), p)[1], text)
+class Setup(unittest.TestCase):
+    def test_asks_how_old_a_posting_may_be(self):
+        self.assertEqual([config.days(x) for x in ("10", 14, "3 days", "2 weeks", "1 month", "recent", "0", "")], [10, 14, 3, 14, 30, None, None, None])
+        import contextlib, io, tempfile, pathlib
+        old = config.DATA; self.addCleanup(setattr, config, "DATA", old); config.DATA = pathlib.Path(tempfile.mkdtemp())
+        def run(*ages): left = list(ages); config.setup(lambda q: (left.pop(0) if left else "") if "posting be" in q or "number of days" in q else ""); return config.load("profile.yaml", {})["max_age_days"]
+        with contextlib.redirect_stdout(io.StringIO()): self.assertEqual([run(""), run("soon", "1 week"), run("")], [14, 7, 7], "asked, asked again when unclear, and kept")
 class Deep(unittest.TestCase):
     def test_reads_pages_and_skips_known(self):
         pg = FakePage(); ctx = type("C", (), {"new_page": lambda s: pg})(); old = sources.read_posting; self.addCleanup(lambda: setattr(sources, "read_posting", old))

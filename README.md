@@ -59,6 +59,8 @@ Open this folder in Claude Code and it reads [CLAUDE.md](CLAUDE.md), which tells
 
 With Claude signed in (`claude auth login`), the summary, bullets, skill order and cover letter are fitted to each job description. Every changed line is checked twice: first for any number, name or tool your resume does not contain, then by a second reading that looks for anything claimed beyond it. A line that fails keeps your original wording. Set `tailor: always` in `data/profile.yaml` to hold applications back whenever tailoring is not possible. Tailored files are deleted once the application is sent.
 
+If you gave your GitHub address in setup, the letter also names the public project of yours that best fits the job, going by its README. Forks and Jobpilot itself are never named. In `data/profile.yaml`, list any others to keep out under `projects_leave_out`, and your strongest under `projects_first`: those also come first in the resume's projects.
+
 ## Casting a wider net
 
 `roles` are the titles it searches for. A list longer than 8 is spread over several runs. In `data/profile.yaml`, `searches` are broad words (such as `cyber`) searched on every run, several pages deep, `also_titles` are words that make any title count (such as `cyber`), and `exclude` are themes to leave out (such as `cctv`).
@@ -91,7 +93,7 @@ India, Germany, the US, the UK and Canada have local settings. Other countries u
 
 ## How it decides
 
-- **Order:** under 6 hours old first, then 24 hours, 3 and 7 days, then up to two weeks. Anything older is left out (`max_age_days` in `data/profile.yaml`), and so are LinkedIn jobs that were reposted and already have over 100 applicants. How well a job fits only orders jobs within a group.
+- **Order:** under 6 hours old first, then 24 hours, 3 and 7 days, then up to two weeks unless you choose otherwise. Anything older is left out (setup asks for your own limit; later, change `max_age_days` in `data/profile.yaml`), and so are LinkedIn jobs that were reposted and already have over 100 applicants. How well a job fits only orders jobs within a group.
 - **Level:** junior means no senior or mid titles, and no postings asking for more than 2 years.
 - **Language:** postings written in German, or asking for fluent German, are skipped unless you list German.
 - **Unclear details** are let through rather than dropped.

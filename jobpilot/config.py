@@ -23,6 +23,7 @@ QUESTIONS = [  # key, question, default
     ("years_experience", "Total years of experience", "0"),
     ("workplace", "Workplace: remote, hybrid, onsite, comma separated (or 'any')", "any"),
     ("employment", "Type: full-time, part-time, internship, contract, comma separated", "full-time"),
+    ("max_age_days", "How old may a job posting be? In days, or like '2 weeks' (newest always come first; older ones often have hundreds of applicants)", "14"),
     ("linkedin", "LinkedIn profile URL", ""), ("github", "GitHub URL (optional)", ""),
     ("portfolio", "Portfolio URL (optional)", ""),
     ("notice_period", "Notice period (e.g. Immediate, 30 days)", ""),
@@ -77,6 +78,12 @@ def read_document(path):
         return html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", xml)))
     return path.read_text(encoding="utf8")
 
+def days(text):
+    """'10', '10 days', '2 weeks' or '1 month' as a number of days, or None."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(d|days?|w|weeks?|m|months?)?\s*", str(text), re.I)
+    n = float(m[1]) * {"d": 1, "w": 7, "m": 30}[(m[2] or "d")[0].lower()] if m else 0
+    return int(n) if n >= 1 else None
+
 def setup(ask=input):
     old = load("profile.yaml", {})
     p = dict(old)
@@ -85,6 +92,9 @@ def setup(ask=input):
         cur = old.get(key, default)
         shown = ", ".join(cur) if isinstance(cur, list) else cur
         val = ask(f"{q} [{shown}]: ").strip() or shown
+        if key == "max_age_days":
+            while not days(val): val = ask("Please type a number of days, like 7, or '2 weeks': ").strip() or default
+            p[key] = days(val); continue
         p[key] = [x.strip() for x in str(val).split(",") if x.strip()] if key in LISTS else str(val)
     if p["country"].lower() not in PLATFORMS["countries"]:
         print(f"No local job sites are listed for {p['country']} yet; using LinkedIn and company boards. "
@@ -93,7 +103,7 @@ def setup(ask=input):
     letter = ask(f"Path to sample cover letter [{old.get('letter_file','')}]: ").strip().strip('"') or old.get("letter_file", "")
     p["resume_file"], p["letter_file"] = resume, letter
     p.setdefault("live", False); p.setdefault("daily_limit", 25); p.setdefault("linkedin_daily_limit", 10)
-    p.setdefault("max_age_days", 14); p.setdefault("modes", dict(DEFAULT_MODES))
+    p.setdefault("modes", dict(DEFAULT_MODES))
     save("profile.yaml", p)
     if resume: (DATA / "resume.txt").write_text(read_document(resume), encoding="utf8")
     if letter: (DATA / "letter.txt").write_text(read_document(letter), encoding="utf8")

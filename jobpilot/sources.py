@@ -156,7 +156,7 @@ def similar(page, p):
     out, geo = [], GEO.get(p["country"].lower())
     for href, label in page.evaluate(SIMILAR):
         m = re.search(r"[?&]currentJobId=(\d+)", href); when = posted_from(label)
-        if not m or when and time.time() - when > SIMILAR_DAYS * 86400 - 60: continue
+        if not m or when and time.time() - when > min(SIMILAR_DAYS, float(p.get("max_age_days", 14))) * 86400 - 60: continue
         out.append((m[1], re.sub(r"\s*\(Verified job\)", "", label.strip().split("\n")[0]), bool(geo and f"geoId={geo}" in href)))
     return out
 

@@ -35,7 +35,7 @@ Have your resume ready as a PDF or Word (.docx) file. Then run:
 .\jobpilot
 ```
 
-It installs its own parts, then asks about you: country, job titles, level, notice period, pay, and so on. Press Enter to leave a question for later. Next, Chrome opens so that you can sign in to LinkedIn and the other job sites. Jobpilot never sees those passwords; the sign-ins stay in its own Chrome profile.
+It installs its own parts, then asks about you: country, job titles, level, how old a job posting may be, notice period, pay, and so on. Press Enter to leave a question for later. Next, Chrome opens so that you can sign in to LinkedIn and the other job sites. Jobpilot never sees those passwords; the sign-ins stay in its own Chrome profile.
 
 It starts in **practice mode**: company forms are filled in, not sent.
 
