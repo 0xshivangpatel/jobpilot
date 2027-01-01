@@ -62,6 +62,9 @@ class PhoneRest(Phone):
     test_send_only_after_tap = test_changed_form_is_not_sent = None
     def test_practice_mode_offers_every_site(self):
         over = self.go([job("/gh", "greenhouse")], live=False); self.assertEqual((over["greenhouse:/gh"][0], site.SENT, len(self.offers())), ("ready", [], 1))
+    def test_linkedin_limit_leaves_room_for_other_sites(self):
+        jobs = [dict(job("/easy", "linkedin"), id=f"linkedin:{i}", company=f"C{i}", title=f"Junior Software Engineer {'abcdefghijklmnopqrst'[i]}") for i in range(20)] + [job("/gh", "greenhouse")]
+        r = self.go(jobs, live=False, linkedin_daily_limit=0); self.assertEqual(r["greenhouse:/gh"][0], "ready"); self.assertEqual(len(self.offers()), 1)
     def test_skip(self):
         self.start("/easy"); tap(self.offers()[0], 1); listen(self.store); self.assertEqual((site.SENT, self.store.get("linkedin:/easy")["status"]), ([], "skipped"))
     def test_question_answered_by_phone(self):

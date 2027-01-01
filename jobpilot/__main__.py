@@ -158,16 +158,21 @@ def offer_by_phone(p, store, ctx, pdf, jobs, most=5):
     """Fill each one in as far as the send button to be sure it works, then ask on the phone."""
     left = {"linkedin": int(p["linkedin_daily_limit"]) - store.sent_today("linkedin") - sum(r["site"] == "linkedin" for r in store.by_status("ready"))}
     want = max(0, min(most, 10 - len(store.by_status("ready"))))
-    for j in jobs[:want * 3]:  # some will turn out to need an answer first, so look further down the list
-        if want <= 0: break
+    tried, closed = 0, set()
+    for j in jobs:
+        if want <= 0 or tried >= most * 3: break  # some will turn out to need an answer first, so look further down the list
+        if j["site"] in closed: continue
         send_waiting(store, ctx)
-        if left.get(j["site"], 99) <= 0: continue
+        if left.get(j["site"], 99) <= 0: continue  # over the limit for today: takes no place from the other sites
+        tried += 1
         left[j["site"]] = left.get(j["site"], 99) - 1
         docs = documents(j, p, store, pdf, ctx); page, ok = attempt(ctx.new_page(), j, p, store, docs); page.close()
         if ok:
             store.set(j["id"], status="ready", reason="waiting for your approval on the phone")
             phone.offer(store, j, json.loads(store.get(j["id"])["answers"]), docs["text"], dashboard.ago(j["posted"])); want -= 1
-        elif j["site"] in left: left[j["site"]] += 1
+        else:
+            if j["site"] in left: left[j["site"]] += 1
+            if (store.get(j["id"])["reason"] or "").startswith("sign in to"): closed.add(j["site"])  # the same for every job there
 
 def tell(store, text):
     if tailor._down: text += f"\n\nApplications are waiting because resumes cannot be tailored: {tailor._down}"
