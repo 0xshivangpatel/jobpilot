@@ -137,6 +137,15 @@ class LinkedInOther(unittest.TestCase):
             plain = [f for f in g.locator("#r").evaluate(forms.SCAN) if f["options"] == ["AWS", "Azure"]]
             used, missing = forms.fill(g, g.locator("#r"), J(), dict(P, shifts_ok="yes"), {}, dict(resume="", letter="", text=""), s); on = g.locator("#nYes").is_checked(); b.close(); s.db.close()
         self.assertEqual((used.get("Comfortable with night shift?"), missing, on, len(plain)), (["Yes", "setup"], [], True, 1))
+class Draft(unittest.TestCase):
+    def test_answers_kept_in_a_draft_are_shown(self):
+        from playwright.sync_api import sync_playwright
+        from jobpilot import forms
+        q = "Will you consent to a background check? " + "Long text. " * 50 + "*"
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(channel="chrome", headless=True); g = b.new_page(); g.set_content(f"<div id=r><div><p>{q}</p><button aria-haspopup=listbox>Yes</button></div></div>"); s = Store()
+            used, missing = forms.fill(g, g.locator("#r"), J(), P, {}, dict(resume="", letter="", text=""), s); b.close(); s.db.close()
+        self.assertEqual(([v for k, v in used.items() if "background check" in k], missing), ([["Yes", "site"]], []))
 class Gaps(unittest.TestCase):
     def test_years_in_title_and_guards(self):
         q = dict(P, also_titles=["security"])
