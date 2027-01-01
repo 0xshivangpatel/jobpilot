@@ -49,7 +49,7 @@ Many employers (anything on Workday, for example) want an account first. If you 
 
 It looks only at entries in the vault folder "Jobpilot" and never writes a password anywhere else. What it does keep is the unlocked session, encrypted for your Windows account (on Mac and Linux, in a file only your user can read), so that it works while you are away. That session can open the whole vault, so a separate Bitwarden account just for job sites is the safer choice. `bw lock` ends the session.
 
-You still do CAPTCHAs and email confirmations. It never makes or uses Google, Microsoft, LinkedIn or other general accounts.
+You still do CAPTCHAs and email confirmations. If a site emails you a code, Jobpilot keeps the form open for 10 minutes and asks for it on Telegram: send the code to your bot and it goes on. The code is not kept. It never makes or uses Google, Microsoft, LinkedIn or other general accounts.
 
 ## With Claude
 

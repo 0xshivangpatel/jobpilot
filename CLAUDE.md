@@ -23,7 +23,7 @@ If there is no `data/profile.yaml`, walk them through [SETUP.md](SETUP.md), one 
 ## Leave to the user
 
 - Sending: every one-click application needs their own click or tap. `live` is theirs to switch on.
-- Passwords, one-time codes and CAPTCHAs. Never ask for a password or a bot token in chat.
+- Passwords, one-time codes and CAPTCHAs. Never ask for a password or a bot token in chat. Codes go from the person to their own Telegram bot while Jobpilot holds the form open; do not read codes from their email or enter them.
 - Facts about them (salary, notice period, work permit, certificates). Ask once; never guess, and never add anything to a resume that they have not confirmed.
 
 ## Keep private

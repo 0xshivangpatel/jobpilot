@@ -1,5 +1,5 @@
 """Approve applications and answer questions from Telegram. Only the one paired chat is ever listened to."""
-import getpass, json, os, secrets, time, urllib.request
+import getpass, json, os, re, secrets, time, urllib.request
 from . import config
 from .store import norm
 
@@ -100,6 +100,33 @@ def listen(store, send_job=None, wait=25):
         finally: s["offset"] = u["update_id"] + 1; config.save("phone.yaml", s)  # after it is written down; seeing it twice does nothing
     if send_job: send_all(store, send_job)
 
+CODES = {}  # codes being waited for right now; kept in memory only, never saved or logged
+hearing = False  # True while a listener runs beside the browser
+def ask_code(store, company, again=False, wait=600):
+    """The site emailed the person a code. They read it and send it here; the form stays open meanwhile. None if nothing came."""
+    if not ready(): return None
+    key = secrets.token_hex(6)
+    try: msg = say(("That code was not accepted. " if again else "") + f"{company} emailed you a code to finish your application. Send me that code here within {wait // 60} minutes. I type it into the form and do not keep it.", reply=True)
+    except Offline: return None
+    remember(store, "code", company, msg, {}, key); CODES[key] = None; end = time.time() + wait
+    try:
+        while time.time() < end and not CODES[key]:
+            if hearing: time.sleep(0.5)
+            else:
+                try: listen(store, wait=5)
+                except Offline: time.sleep(3)
+        if not CODES[key]: quietly(say, f"No code arrived, so I closed the form for {company}.")
+        return CODES[key]
+    finally: CODES.pop(key, None); close(store, key)
+
+def take_code(store, text, to):
+    """True if this message was a code, or meant as one."""
+    row = table(store).execute("SELECT * FROM phone WHERE kind='code' AND msg=?", (to,)).fetchone() if to else None
+    key = next((k for k, v in CODES.items() if v is None), None); code = re.sub(r"[\s-]", "", text); fits = re.fullmatch(r"[A-Za-z0-9]{4,12}", code)
+    if key and fits and (row or re.search(r"\d", code)): CODES[key] = code; quietly(say, "Got it. Entering it now."); return True
+    if row: quietly(say, "That does not look like a code. Send only the code itself." if key else "That form has closed, so the code cannot be used any more."); return True
+    return False
+
 _failed = {}
 def send_all(store, send_job):
     """Send everything approved so far. send_job(job id, approved answers) returns a sentence for the person."""
@@ -139,4 +166,5 @@ def handle(store, s, u):
         if row: save_answer(store, row, m["text"].strip()); quietly(say, "Saved.")
         elif m["text"].strip().lower() in ("status", "/status"):
             from . import dashboard
-            n = dashboard.counts(store); quietly(say, f"{n['today']} sent today, {n['applied']} in total. {n['ready']} waiting for your approval, {n['needs_you']} need you.")
+            quietly(say, f"{dashboard.for_phone(dashboard.counts(store))}")
+        else: take_code(store, m["text"], to)

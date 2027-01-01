@@ -90,7 +90,7 @@ def open_form(page, url):
 
 STEP = "[data-automation-id=progressBarActiveStep]"  # Workday: the title of a step shows seconds before its questions
 CONTENT = "[data-automation-id^=formField], [data-automation-id=file-upload-drop-zone], [data-automation-id=pageFooterNextButton]:text-is('Submit')"
-CODE = r"verification code|one.?time (code|password|passcode)|\botp\b|security code"
+CODE = r"verification code|one.?time (code|password|passcode)|\botp\b|security code|confirmation code"
 def settle(page):
     """Wait until a step has finished drawing, so none of it is skipped."""
     steady = 3
@@ -106,12 +106,43 @@ def settle(page):
         if same >= steady: return
         page.wait_for_timeout(200)
 
+NO_CODE = "the site emailed you a one-time code, and none was sent to me in time"
+# The box for an emailed code, or the row of one-letter boxes some sites draw.
+CODE_BOX = r"""(rx) => {
+  const re = new RegExp(rx, 'i'), all = [...document.querySelectorAll('input')].filter(e => e.getClientRects().length && !e.disabled && /^(text|tel|number|password|)$/.test(e.type));
+  document.querySelectorAll('[data-jpc]').forEach(e => e.removeAttribute('data-jpc'));
+  const about = e => [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), ...[...(e.labels || [])].map(l => l.innerText)].join(' ').replace(/[-_]/g, ' ');
+  const single = all.filter(e => e.maxLength === 1), one = all.filter(e => e.autocomplete === 'one-time-code' || re.test(about(e)));
+  const found = single.length >= 4 && re.test(document.body.innerText) ? single : one.slice(0, 1);
+  found.forEach(e => e.setAttribute('data-jpc', '1')); return found.length; }"""
+CHECK = re.compile(r"^\s*(verify( code| account| email)?|confirm( code)?|submit code|bestätigen)\s*$", re.I)
+
+def code_box(page):
+    try: return page.evaluate(CODE_BOX, CODE)
+    except BrowserError: return 0
+
+def enter_code(page, j, store, again=False):
+    """Have the person send the code they were emailed, and type it in. Returns None, or why it did not happen."""
+    from . import phone
+    if not code_box(page): return "the site emailed you a code, but the box for it could not be found"
+    code = phone.ask_code(store, j["company"], again)
+    if not code: return NO_CODE
+    try:
+        n, box = code_box(page), page.locator("[data-jpc]")
+        if n > 1: box.first.click(timeout=8000); page.keyboard.type(code, delay=60)
+        else: box.first.fill(code, timeout=8000)
+        page.wait_for_timeout(1000); everywhere = page.locator("body")
+        b = button(everywhere, CHECK) or button(root_of(page), SUBMIT) or button(root_of(page), NEXT)
+        if b: press(b)
+        page.wait_for_timeout(3000)
+    except BrowserError: return "the form closed before the code could be entered"
+
 def walk(page, j, p, saved, docs, store):
     """Fill each step until the final button shows. Never presses it. Returns (page, answers, problem, questions)."""
     used, last = {}, None
     page, note = open_form(page, j["apply_url"])
     if note: return page, used, note, []
-    entered = sent_cv = again = False
+    entered = sent_cv = again = False; codes = 0
     for _ in range(15):
         no = button(page.locator("body"), DECLINE)  # a cookie notice may arrive late and cover the buttons
         if no and re.search("cookie", body(page), re.I):
@@ -122,6 +153,7 @@ def walk(page, j, p, saved, docs, store):
         elif why == ACCOUNT and not entered:
             from . import accounts
             entered = True; why = accounts.enter(page, j, p, store)
+            if why and code_box(page): why = enter_code(page, j, store)
             if not why:
                 page.wait_for_timeout(2000)
                 if not has_form(page): page, note = open_form(page, page.url)
@@ -138,7 +170,9 @@ def walk(page, j, p, saved, docs, store):
         used.update(got)
         if any(re.search(CODE, m, re.I) for m in missing):  # a one-time code is the person's own to enter
             for m in missing: store.answered(m)
-            return page, used, "the site emailed you a one-time code, which only you should enter", []
+            why = enter_code(page, j, store, again=codes > 0) if codes < 2 else "the site did not accept the code"
+            if why: return page, used, why, []
+            codes += 1; last = None; continue
         if missing: return page, used, "questions to answer", missing
         for _ in range(20):  # the page may be busy reading the resume
             root = root_of(page)
@@ -172,15 +206,22 @@ def confirmed(page, before):
 
 def submit(page, j, store):
     """Press the final button once and wait for the site's own confirmation."""
-    b, before = button(root_of(page), SUBMIT), thanks(page); codes = lambda: len(re.findall(r"(security|verification|confirmation) code", body(page), re.I)); had = codes()
+    b, before = button(root_of(page), SUBMIT), thanks(page); prompts = lambda: len(re.findall(CODE, body(page), re.I)); had = prompts(), code_box(page)
+    try: b.click(trial=True, timeout=8000); push = lambda: b.click()
+    except BrowserError: push = lambda: b.evaluate("e => e.click()")  # a chat window or banner lies over it
     store.set(j["id"], status="submitting", applied_at=time.time())  # written first: a crash can never cause a second send
-    b.click()
-    for _ in range(25):
-        page.wait_for_timeout(1000)
+    try: push()
+    except BrowserError: pass  # it may have been pressed all the same, so watch what the page says and never press again
+    asked = busy = 0; left = 25
+    while left > 0:
+        left -= 1; busy -= 1; page.wait_for_timeout(1000)
         if confirmed(page, before): return "applied", ""
         why = obstacle(page)
         if why: return "needs_you", why
-        if codes() > had: return "needs_you", "not sent: the site emailed you a code, which only you should enter"
+        if busy <= 0 and (prompts() > had[0] or code_box(page) > had[1]):  # nothing is sent until the code is in
+            why = enter_code(page, j, store, again=asked > 0) if asked < 2 else "the site did not accept the code"
+            if why: return "needs_you", "not sent: " + why
+            asked += 1; busy, left = 10, 25
     if button(root_of(page), SUBMIT) and page.locator('[aria-invalid=true]:visible,[role=alert]:visible').count(): return "needs_you", "the form showed an error"
     return "unconfirmed", "sent, but the site showed no confirmation"
 

@@ -18,6 +18,14 @@ def counts(store):
     c["today"] = store.sent_today()
     return c
 
+def for_phone(c):
+    """What the numbers mean for someone who only has the chat."""
+    text = f"{c['today']} sent today, {c['applied']} in total."
+    if c["ready"]: text += f"\n{c['ready']} waiting for your tap: use the Send application buttons on their messages above."
+    if c["queued"]: text += f"\n{c['queued']} still to be prepared. Nothing to do yet: each comes here with its own button when it is ready."
+    if c["needs_you"]: text += f"\n{c['needs_you']} could not be finished without you."
+    return text
+
 def build(store):
     e = lambda s: html.escape(str(s or ""), quote=True); c = counts(store)
     link = lambda path, t: f'<a href="{e("file:///" + path.replace(chr(92), "/"))}">{t}</a>' if path else ""

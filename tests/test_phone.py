@@ -1,5 +1,5 @@
 """Phone approval against a pretend Telegram on this computer."""
-import json, os, threading, unittest
+import json, os, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tests.test_apply import Apply, job, site
 from jobpilot import __main__ as app, config, phone
@@ -79,4 +79,33 @@ class PhoneRest(Phone):
     def test_pairing_survives_a_busy_bot(self):
         (config.DATA / "phone.yaml").write_text(""); BUSY.append(1); real = phone.secrets.randbelow; self.addCleanup(setattr, phone.secrets, "randbelow", real); phone.secrets.randbelow = lambda n: 123456
         came(message=dict(text="123456", chat=dict(id=5, type="private"))); self.assertTrue(phone.pair(ask=lambda _: "t", tries=2, pause=0)); self.assertEqual(phone.settings()["chat"], 5)
+class PhoneCode(Phone):
+    test_send_only_after_tap = test_changed_form_is_not_sent = None
+    def reply(self, *texts):
+        """A person who answers each request for a code."""
+        def watch():
+            seen = 0
+            for text in texts:
+                for _ in range(900):
+                    asks = [i for i, m in enumerate(OUT) if "emailed you a code" in m["text"]]
+                    if len(asks) > seen: break
+                    time.sleep(0.1)
+                seen += 1; came(message=dict(text=text, chat=dict(id=7, type="private")))
+        threading.Thread(target=watch, daemon=True).start()
+    def test_code_after_sending(self):
+        self.start("/code", "linkedin"); self.reply("1111", "48 21"); tap(self.offers()[0], 0); listen(self.store)
+        self.assertEqual(([s["path"] for s in site.SENT], self.store.get("linkedin:/code")["status"]), (["/code"], "applied")); self.assertTrue([m for m in OUT if "not accepted" in m["text"]])
+        self.assertNotIn("4821", "".join(map(str, map(tuple, self.store.db.execute("SELECT * FROM jobs").fetchall() + self.store.db.execute("SELECT * FROM phone").fetchall()))) + (config.DATA / "phone.yaml").read_text())
+class PhoneCodeMore(PhoneCode):
+    test_code_after_sending = None
+    def test_code_before_the_form(self):
+        self.reply("77AB12"); self.assertEqual(self.start("/codefirst")[0], "ready"); self.assertNotIn("77AB12", self.store.get("linkedin:/codefirst")["answers"])
+    def test_no_code_is_offered_again(self):
+        real = phone.ask_code; self.addCleanup(setattr, phone, "ask_code", real); phone.ask_code = lambda *a, **k: real(*a, **k, wait=1)
+        self.start("/code"); tap(self.offers()[0], 0); listen(self.store); self.assertEqual((site.SENT, self.store.get("linkedin:/code")["status"]), ([], "queued")); self.assertIn("offer it again", OUT[-1]["text"])
+    def test_page_that_hangs_is_tried_again(self):
+        real = app.apply.walk; self.addCleanup(setattr, app.apply, "walk", real); n = []
+        def walk(*a): n.append(1); raise app.BrowserError("Locator.click: Timeout 30000ms exceeded.")
+        app.apply.walk = walk; self.assertEqual(self.start("/easy")[0], "queued"); app.run(self.p, self.store); self.assertEqual(OUT, [], "no technical errors on the phone")
+        app.run(self.p, self.store); r = self.store.get("linkedin:/easy"); self.assertEqual((r["status"], len(n)), ("needs_you", 6)); self.assertNotIn("Timeout", OUT[-1]["text"])
 if __name__ == "__main__": unittest.main()

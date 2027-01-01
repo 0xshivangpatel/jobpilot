@@ -102,13 +102,19 @@ def tidy(store):
         f = tailor.folder_of(r)
         if f.exists(): shutil.rmtree(f, ignore_errors=True); store.set(r["id"], resume="", letter="")
 
+SLOW = "the site's page was not responding; it will be tried again"
 def attempt(page, j, p, store, docs, agreed=None):
     """Fill one application. Returns (page, True if it is waiting at the final button)."""
     if docs is None: return page, False  # not tailored yet: stays in the queue
-    used = {}
-    try: page, used, why, missing = apply.walk(page, j, p, {**config.load("answers.yaml", {}), **(agreed or {})}, docs, store)
-    except (BrowserError, ValueError) as e: why, missing = "page problem: " + str(e).splitlines()[0][:120], []
-    store.set(j["id"], answers={"_letter": docs["text"], "_missing": missing, **used})
+    stuck = json.loads(store.get(j["id"])["answers"] or "{}").get("_stuck", 0) + 1; error = None
+    for second in (False, True):  # a page that hangs once usually works when opened afresh
+        try:
+            if second: old, page = page, page.context.new_page(); old.close()
+            page, used, why, missing = apply.walk(page, j, p, {**config.load("answers.yaml", {}), **(agreed or {})}, docs, store); error = None; break
+        except (BrowserError, ValueError) as e: used, why, missing, error = {}, "", [], str(e).splitlines()[0][:120]
+    store.set(j["id"], answers={"_letter": docs["text"], "_missing": missing, **({"_stuck": stuck, "_error": error} if error else {}), **used})
+    if error:  # tried again on the next runs; only after three of them is it the person's turn
+        store.set(j["id"], **(dict(status="queued", reason=SLOW) if stuck < 3 else dict(status="needs_you", reason="the site's page kept hanging"))); return page, False
     if why == "already applied": store.set(j["id"], status="skipped", reason=why); return page, False
     if why: store.set(j["id"], status="needs_you", reason=why + (": " + "; ".join(missing)[:300] if missing else "")); return page, False
     return page, True
@@ -149,7 +155,7 @@ def run(p, store, away=False):
         c = dashboard.counts(store); dashboard.build(store)
         text = f"{c['today']} sent today, {len(waiting)} waiting for your click, {c['needs_you']} need you."
         if store.questions() and not (away and phone.ready() and p.get("phone_questions", "no").lower() != "yes"): text += f" {len(store.questions())} questions to answer."
-        if away and phone.ready(): tell(store, text)
+        if away and phone.ready(): tell(store, dashboard.for_phone(c))
         else: dashboard.notify("Job applications", text)
     if waiting and not away:  # someone is here: now open a window
         with browser() as ctx: send(p, store, ctx)
@@ -190,7 +196,7 @@ def send_waiting(store, ctx=None):
 
 def listener(note):
     """Runs beside everything else, so a tap is answered at once whatever the browser is doing."""
-    last = ""
+    last = ""; phone.hearing = True
     while True:
         try:
             if not phone.ready(): time.sleep(20); continue
@@ -209,6 +215,15 @@ def send_approved(job_id, approved):
     try: return deliver(p, store, dict(store.get(job_id)), approved)
     finally: store.db.close()
 
+def not_sent(store, j):
+    """What to tell the person. Without the code, or with a page that hung, it is simply offered again later."""
+    now = store.get(j["id"]); why = (now["reason"] or "").removeprefix("not sent: ")
+    if why == apply.NO_CODE: store.set(j["id"], status="queued", reason="")
+    again = store.get(j["id"])["status"] == "queued"
+    if now["status"] == "skipped": return f"Not sent: {j['title']} at {j['company']}. {why.capitalize()}."
+    if not again: store.set(j["id"], reason=why + " (told)")
+    return f"Not sent: {j['title']} at {j['company']}. {why[:1].upper() + why[1:]}." + (" I will offer it again on a later run." if again else f" Please finish it by hand:\n{j['url']}")
+
 def deliver(p, store, j, approved, ctx=None):
     job_id = j["id"]
     if j["status"] != "ready": return "That one was already handled."
@@ -219,13 +234,14 @@ def deliver(p, store, j, approved, ctx=None):
         # Use the very words that were approved: a second draft would differ.
         agreed = {norm(k): v[0] for k, v in json.loads(j["answers"]).items() if isinstance(v, list) and len(v) == 2 and re.match(r"drafted|counted|written", str(v[1]))}
         page, ok = attempt(ctx.new_page(), j, p, store, docs, agreed)
-        if not ok: page.close(); return f"Not sent: {store.get(job_id)['reason']}\n{j['url']}"
+        if not ok: page.close(); return not_sent(store, j)
         if phone.shown(json.loads(store.get(job_id)["answers"])) != approved:
             page.close(); store.set(job_id, status="queued", reason=""); return "Not sent: the form changed since you approved it. I will ask again."
         st, why = apply.submit(page, j, store)
         store.set(job_id, status=st, reason=why or "approved on your phone", **({} if st in ("applied", "unconfirmed") else {"applied_at": None})); page.close()
+        if st == "needs_you": return not_sent(store, j)
     tidy(store); dashboard.build(store)
-    return {"applied": f"Sent: {j['title']} at {j['company']}.", "unconfirmed": f"I pressed send for {j['company']}, but the site showed no confirmation. Please check: {j['url']}"}.get(st, f"Not sent: {why}\n{j['url']}")
+    return {"applied": f"Sent: {j['title']} at {j['company']}.", "unconfirmed": f"I pressed send for {j['company']}, but the site showed no confirmation. Please check: {j['url']}"}[st]
 
 def awake_seconds():
     """A clock that stands still while the computer sleeps, so a nap during a run can be noticed."""
