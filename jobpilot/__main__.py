@@ -130,6 +130,7 @@ def run(p, store, away=False):
         if r["reason"].startswith("questions") and not open_questions & set(json.loads(r["answers"]).get("_missing", [])): store.set(r["id"], status="queued", reason="")
     with browser(visible=False) as ctx:
         between = (lambda: send_waiting(store, ctx)) if away and phone.ready() else lambda: None  # taps made during a run are not kept waiting for its end
+        missed = {r["key"] for r in phone.waiting(store, "job")} if away and phone.ready() else set()
         by_phone = away and phone.ready()  # until sending by itself is switched on, every job is offered on the phone instead of only practised
         by_itself = lambda j: config.mode(p, j["site"]) == "auto" and (p["live"] or not by_phone)
         find(p, store, ctx, between); pdf_browser, pdf = printer(ctx)
@@ -155,7 +156,9 @@ def run(p, store, away=False):
         c = dashboard.counts(store); dashboard.build(store)
         text = f"{c['today']} sent today, {len(waiting)} waiting for your click, {c['needs_you']} need you."
         if store.questions() and not (away and phone.ready() and p.get("phone_questions", "no").lower() != "yes"): text += f" {len(store.questions())} questions to answer."
-        if away and phone.ready(): tell(store, dashboard.for_phone(c))
+        if away and phone.ready():
+            tell(store, dashboard.for_phone(c))
+            if missed & {r["key"] for r in phone.waiting(store, "job")}: phone.quietly(phone.remind, store)  # offered on an earlier run and not answered
         else: dashboard.notify("Job applications", text)
     if waiting and not away:  # someone is here: now open a window
         with browser() as ctx: send(p, store, ctx)

@@ -76,6 +76,19 @@ def save_answer(store, row, text):
     saved = config.load("answers.yaml", {}); saved[norm(row["ref"])] = text; config.save("answers.yaml", saved)
     store.answered(row["ref"]); close(store, row["key"])
 
+def remind(store):
+    """Everything still waiting for a tap, in one message. "Send all" covers exactly the jobs listed in it, never later ones."""
+    rows = [(r, store.get(r["ref"])) for r in waiting(store, "job")]; rows = [(r, j) for r, j in rows if j and j["status"] == "ready"][:20]
+    old = waiting(store, "all")
+    if rows:
+        key = secrets.token_hex(6); names = "\n".join(f"{i}. {j['title']}, {j['company']}" for i, (_, j) in enumerate(rows, 1))
+        buttons = [[{"text": f"Send {i}. {j['company']}"[:40], "callback_data": f"y:{r['key']}"}, {"text": f"Skip {i}", "callback_data": f"n:{r['key']}"}] for i, (r, j) in enumerate(rows, 1)]
+        if len(rows) > 1: buttons.insert(0, [{"text": f"Send all {len(rows)}", "callback_data": f"a:{key}"}])
+        msg = say(f"Waiting for your tap:\n\n{names}\n\nThe answers and letter for each are in its own message above.", buttons)
+        remember(store, "all", "", msg, [r["key"] for r, _ in rows], key)
+    for r in old: close(store, r["key"]); quietly(call, "deleteMessage", chat_id=settings()["chat"], message_id=r["msg"])  # one list at a time
+    return bool(rows)
+
 def approved(store): return table(store).execute("SELECT * FROM phone WHERE kind='job' AND state='approved' ORDER BY rowid").fetchall()
 
 def quietly(what, *a, **k):
@@ -152,8 +165,14 @@ def handle(store, s, u):
         row = table(store).execute("SELECT * FROM phone WHERE key=?", (key,)).fetchone()
         answer = lambda text: quietly(call, "answerCallbackQuery", callback_query_id=c["id"], text=text)
         if not row: return answer("This one is no longer known.")
-        if row["state"] != "open": return answer(so_far(store, row) if row["kind"] == "job" else "Already answered.")
-        if row["kind"] == "question":
+        if row["state"] != "open": return answer(so_far(store, row) if row["kind"] == "job" else "Already done.")
+        if row["kind"] == "all":
+            if what != "a": return
+            rows = [r for r in waiting(store, "job") if r["key"] in json.loads(row["data"])]; close(store, key)
+            for r in rows: store.db.execute("UPDATE phone SET state='approved' WHERE key=? AND state='open'", (r["key"],))
+            store.db.commit(); answer(f"Got it. Sending {len(rows)}, one after another."); label(row, f"Approved {len(rows)}, sending soon")
+            for r in rows: label(r, "Approved, sending soon")
+        elif row["kind"] == "question":
             opts = json.loads(row["data"]); i = int(what) if what.isdigit() else -1
             if 0 <= i < len(opts): save_answer(store, row, opts[i]); answer("Saved"); label(row, f"Saved: {opts[i]}")
         elif what == "n": close(store, key); store.set(row["ref"], status="skipped", reason="skipped from phone"); answer("Skipped"); label(row, "Skipped")
@@ -164,7 +183,8 @@ def handle(store, s, u):
         to = (m.get("reply_to_message") or {}).get("message_id")
         row = table(store).execute("SELECT * FROM phone WHERE kind='question' AND msg=? AND state='open'", (to,)).fetchone()
         if row: save_answer(store, row, m["text"].strip()); quietly(say, "Saved.")
+        elif m["text"].strip().lower() in ("send all", "/send", "/sendall", "waiting", "/waiting"): quietly(remind, store) or quietly(say, "Nothing is waiting for your tap.")
         elif m["text"].strip().lower() in ("status", "/status"):
             from . import dashboard
-            quietly(say, f"{dashboard.for_phone(dashboard.counts(store))}")
+            quietly(say, dashboard.for_phone(dashboard.counts(store))); quietly(remind, store)
         else: take_code(store, m["text"], to)

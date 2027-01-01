@@ -21,7 +21,7 @@ def counts(store):
 def for_phone(c):
     """What the numbers mean for someone who only has the chat."""
     text = f"{c['today']} sent today, {c['applied']} in total."
-    if c["ready"]: text += f"\n{c['ready']} waiting for your tap: use the Send application buttons on their messages above."
+    if c["ready"]: text += f"\n{c['ready']} waiting for your tap: use the buttons in this chat, or write: send all"
     if c["queued"]: text += f"\n{c['queued']} still to be prepared. Nothing to do yet: each comes here with its own button when it is ready."
     if c["needs_you"]: text += f"\n{c['needs_you']} could not be finished without you."
     return text

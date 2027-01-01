@@ -108,4 +108,16 @@ class PhoneCodeMore(PhoneCode):
         def walk(*a): n.append(1); raise app.BrowserError("Locator.click: Timeout 30000ms exceeded.")
         app.apply.walk = walk; self.assertEqual(self.start("/easy")[0], "queued"); app.run(self.p, self.store); self.assertEqual(OUT, [], "no technical errors on the phone")
         app.run(self.p, self.store); r = self.store.get("linkedin:/easy"); self.assertEqual((r["status"], len(n)), ("needs_you", 6)); self.assertNotIn("Timeout", OUT[-1]["text"])
+class PhoneAll(Phone):
+    test_send_only_after_tap = test_changed_form_is_not_sent = None
+    def test_send_all_covers_only_what_it_lists(self):
+        self.go([]); config.save("profile.yaml", self.p); s = self.store; hear = lambda: phone.listen(s, wait=0); going = lambda: [r["ref"] for r in phone.approved(s)]
+        def offer(i): s.add(dict(job("/easy", "linkedin"), id=f"j{i}", company=f"C{i}", title=f"Engineer {'abcd'[i]}", score=1, status="queued", reason="")); s.set(f"j{i}", status="ready"); phone.offer(s, s.get(f"j{i}"), {}, "", "1 h ago")
+        for i in range(3): offer(i)
+        tap(self.offers()[2], 1); hear(); OUT.clear(); app.run(self.p, s); note = OUT[-1]; self.assertEqual(note["reply_markup"]["inline_keyboard"][0][0]["text"], "Send all 2"); self.assertNotIn("C2", note["text"])
+        offer(3)  # after the list was made
+        def press(who): came(callback_query=dict(id="1", data=note["reply_markup"]["inline_keyboard"][0][0]["callback_data"], message=dict(chat=dict(id=who)), **{"from": dict(id=who)})); hear()
+        press(99); self.assertEqual(going(), [], "a stranger must not be able to approve"); press(7); self.assertEqual(going(), ["j0", "j1"]); press(7); self.assertEqual(SAID[-1], "Already done.")
+        came(message=dict(text="Send all", chat=dict(id=7, type="private"))); hear(); self.assertIn("C3", OUT[-1]["text"]); self.assertEqual(going(), ["j0", "j1"], "writing it only shows the list")
+        phone.close(s, phone.waiting(s, "job")[0]["key"]); came(message=dict(text="send all", chat=dict(id=7, type="private"))); hear(); self.assertIn("Nothing is waiting", OUT[-1]["text"])
 if __name__ == "__main__": unittest.main()
