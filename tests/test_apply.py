@@ -23,8 +23,8 @@ class Auto(Apply):
         app.run(self.p, self.store); self.assertEqual(len(site.SENT), 3, "must never apply twice")
 class Stops(Apply):
     def test_hands_over(self):
-        r = self.go([job("/captcha"), job("/account"), job("/already"), job("/noconfirm")])
-        self.assertIn("CAPTCHA", r["lever:/captcha"][1]); self.assertIn("account", r["lever:/account"][1]); self.assertEqual(r["lever:/already"][0], "skipped"); self.assertEqual(r["lever:/noconfirm"][0], "unconfirmed"); self.assertEqual([s["path"] for s in site.SENT], ["/noconfirm"])
+        r = self.go([job("/captcha"), job("/account"), job("/already"), job("/noconfirm"), job("/code")])
+        self.assertIn("CAPTCHA", r["lever:/captcha"][1]); self.assertIn("account", r["lever:/account"][1]); self.assertEqual(r["lever:/already"][0], "skipped"); self.assertEqual(r["lever:/noconfirm"][0], "unconfirmed"); self.assertEqual([s["path"] for s in site.SENT], ["/noconfirm"]); self.assertEqual(r["lever:/code"][0], "needs_you"); self.assertIn("emailed you a code", r["lever:/code"][1])
 class Modes(Apply):
     def test_practice_sends_nothing(self):
         r = self.go([job("/gh")], live=False); self.assertEqual(r["lever:/gh"][0], "practiced"); self.assertEqual(site.SENT, [])

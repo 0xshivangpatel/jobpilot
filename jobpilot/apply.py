@@ -172,7 +172,7 @@ def confirmed(page, before):
 
 def submit(page, j, store):
     """Press the final button once and wait for the site's own confirmation."""
-    b, before = button(root_of(page), SUBMIT), thanks(page)
+    b, before = button(root_of(page), SUBMIT), thanks(page); codes = lambda: len(re.findall(r"(security|verification|confirmation) code", body(page), re.I)); had = codes()
     store.set(j["id"], status="submitting", applied_at=time.time())  # written first: a crash can never cause a second send
     b.click()
     for _ in range(25):
@@ -180,6 +180,7 @@ def submit(page, j, store):
         if confirmed(page, before): return "applied", ""
         why = obstacle(page)
         if why: return "needs_you", why
+        if codes() > had: return "needs_you", "not sent: the site emailed you a code, which only you should enter"
     if button(root_of(page), SUBMIT) and page.locator('[aria-invalid=true]:visible,[role=alert]:visible').count(): return "needs_you", "the form showed an error"
     return "unconfirmed", "sent, but the site showed no confirmation"
 
